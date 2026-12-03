@@ -108,3 +108,6 @@ temp/
 
 #npm-letsencrypt
 npm-letsencrypt
+npm-data/
+npm-letsencrypt/
+database/*.db*

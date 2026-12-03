@@ -1,5 +1,7 @@
+import { useState, type ComponentProps } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { BarChart, Bar, PieChart, Pie, Cell, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, LineChart, Line } from 'recharts';
+import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
+import { BarChart, Bar, Rectangle, Text, PieChart, Pie, Cell, Sector, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, type PieLabelRenderProps } from 'recharts';
 
 interface Solicitacao {
   solic_id?: string;
@@ -35,7 +37,297 @@ const getStatusColor = (status: string): string => {
   }
 };
 
-// Removed COLORS array - use getStatusColor function instead
+const statusCountFormat = new Intl.NumberFormat('pt-BR');
+const statusPercentFormat = new Intl.NumberFormat('pt-BR', {
+  style: 'percent',
+  maximumFractionDigits: 1,
+});
+
+function renderStatusPercentage({ cx, cy, midAngle, outerRadius, percent }: PieLabelRenderProps) {
+  if (percent === undefined || percent < 0.1) return null;
+
+  const angle = -midAngle * Math.PI / 180;
+  const radius = Number(outerRadius) * 0.62;
+
+  return (
+    <text
+      x={Number(cx) + radius * Math.cos(angle)}
+      y={Number(cy) + radius * Math.sin(angle)}
+      textAnchor="middle"
+      dominantBaseline="central"
+      className="pointer-events-none fill-black text-xs font-bold"
+    >
+      {statusPercentFormat.format(percent)}
+    </text>
+  );
+}
+
+function renderSelectedStatusSector(props: ComponentProps<typeof Sector>) {
+  return <Sector {...props} outerRadius={(props.outerRadius ?? 0) + 5} />;
+}
+
+function StatusDistributionChart({ solicitacoes }: { solicitacoes: Solicitacao[] }) {
+  const [selectedStatusName, setSelectedStatusName] = useState<string>();
+
+  // Calculate status distribution
+  const statusData = solicitacoes.reduce((acc, sol) => {
+    const status = sol.solic_status || 'Desconhecido';
+    const existing = acc.find(item => item.name === status);
+    if (existing) {
+      existing.value += 1;
+    } else {
+      acc.push({ name: status, value: 1 });
+    }
+    return acc;
+  }, [] as { name: string; value: number }[])
+    .sort((a, b) => b.value - a.value)
+    .map(item => ({
+      ...item,
+      color: getStatusColor(item.name),
+      count: statusCountFormat.format(item.value),
+      percentage: statusPercentFormat.format(item.value / solicitacoes.length),
+    }));
+  const selectedStatusIndex = Math.max(0, statusData.findIndex(item => item.name === selectedStatusName));
+  const selectedStatus = statusData[selectedStatusIndex];
+
+  return (
+    <Card className="min-w-0">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle>Distribuição por Status</CardTitle>
+        {selectedStatus && (
+          <span className="inline-flex items-baseline gap-1.5 rounded-md border bg-muted/50 px-2.5 py-1 text-xs">
+            Total <strong className="text-sm tabular-nums">{statusCountFormat.format(solicitacoes.length)}</strong>
+          </span>
+        )}
+      </CardHeader>
+      <CardContent className="@container">
+        {selectedStatus ? (
+          <div className="space-y-4">
+            <div className="grid items-center gap-4 @min-[22rem]:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+              <div className="aspect-square w-full max-w-60 justify-self-center">
+                <ResponsiveContainer width="100%" height="100%">
+                  <PieChart margin={{ top: 6, right: 6, bottom: 6, left: 6 }}>
+                    <Pie
+                      data={statusData}
+                      dataKey="value"
+                      startAngle={90}
+                      endAngle={-270}
+                      outerRadius="98%"
+                      labelLine={false}
+                      label={renderStatusPercentage}
+                      activeIndex={selectedStatusIndex}
+                      activeShape={renderSelectedStatusSector}
+                      onClick={(_entry, index) => setSelectedStatusName(statusData[index].name)}
+                      className="cursor-pointer"
+                    >
+                      {statusData.map(item => <Cell key={item.name} fill={item.color} />)}
+                    </Pie>
+                    <Tooltip />
+                  </PieChart>
+                </ResponsiveContainer>
+              </div>
+
+              <ul aria-label="Status das solicitações" className="min-w-0 space-y-1">
+                {statusData.map(item => {
+                  const isSelected = item === selectedStatus;
+
+                  return (
+                    <li key={item.name}>
+                      <button
+                        type="button"
+                        aria-pressed={isSelected}
+                        onClick={() => setSelectedStatusName(item.name)}
+                        style={isSelected ? {
+                          borderColor: item.color,
+                          backgroundColor: `color-mix(in srgb, ${item.color} 15%, transparent)`,
+                        } : undefined}
+                        className="flex min-h-9 w-full cursor-pointer items-center gap-2 rounded-md border border-transparent px-2 py-1.5 text-left hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
+                        <span aria-hidden="true" className="size-2.5 shrink-0 rounded-full" style={{ backgroundColor: item.color }} />
+                        <span className="min-w-0 flex-1 text-xs font-semibold [overflow-wrap:anywhere]">{item.name}</span>
+                        <span className="shrink-0 text-xs whitespace-nowrap tabular-nums">{item.count} · {item.percentage}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+
+            <div role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-1 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
+              <span className="font-semibold [overflow-wrap:anywhere]">{selectedStatus.name}</span>
+              <span className="tabular-nums">{selectedStatus.count} · {selectedStatus.percentage}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="h-64 flex items-center justify-center text-muted-foreground">
+            Nenhum dado disponível
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
+interface RequestCountDatum {
+  label: string;
+  count: number;
+}
+
+interface RequestsColumnChartProps {
+  title: string;
+  data: RequestCountDatum[];
+  formatTick?: (label: string) => string;
+  minColumnWidth?: number;
+}
+
+interface ColumnShape {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  background: { y: number; height: number };
+  payload: RequestCountDatum;
+}
+
+interface ColumnTick {
+  x: number;
+  y: number;
+  width: number;
+  visibleTicksCount: number;
+  payload: { value: string };
+}
+
+const requestChartConfig = {
+  count: { label: 'Solicitações', color: '#3b82f6' },
+};
+
+function formatRequestCount(count: number) {
+  return `${count.toLocaleString('pt-BR')} ${count === 1 ? 'solicitação' : 'solicitações'}`;
+}
+
+function RequestsColumnChart({ title, data, formatTick, minColumnWidth = 54 }: RequestsColumnChartProps) {
+  const [selectedLabel, setSelectedLabel] = useState<string>();
+  const selected = data.find(item => item.label === selectedLabel);
+
+  function renderColumn(props: unknown) {
+    const { x, y, width, height, background, payload } = props as ColumnShape;
+    const isSelected = payload.label === selectedLabel;
+    const selectColumn = () => setSelectedLabel(payload.label);
+
+    return (
+      <g
+        role="button"
+        tabIndex={0}
+        aria-label={`${payload.label}, ${formatRequestCount(payload.count)}`}
+        aria-pressed={isSelected}
+        className="group/column cursor-pointer outline-none"
+        onClick={selectColumn}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            selectColumn();
+          }
+        }}
+      >
+        <rect
+          aria-hidden="true"
+          x={x - 4}
+          y={background.y}
+          width={width + 8}
+          height={background.height}
+          rx={6}
+          fill="var(--color-count)"
+          fillOpacity={isSelected ? 0.16 : 0}
+          strokeWidth={2}
+          className="stroke-transparent group-hover/column:[fill-opacity:0.1] group-focus-visible/column:stroke-ring"
+        />
+        <Rectangle
+          aria-hidden="true"
+          x={x}
+          y={y}
+          width={width}
+          height={height}
+          radius={[5, 5, 0, 0]}
+          fill="var(--color-count)"
+        />
+      </g>
+    );
+  }
+
+  function renderTick({ x, y, width, visibleTicksCount, payload }: ColumnTick) {
+    const label = formatTick ? formatTick(payload.value) : payload.value;
+
+    return (
+      <Text
+        x={x}
+        y={y}
+        width={width / visibleTicksCount - 6}
+        maxLines={2}
+        lineHeight="1.2em"
+        textAnchor="middle"
+        verticalAnchor="start"
+        fill="var(--muted-foreground)"
+        style={{ fontSize: 11 }}
+      >
+        {label}
+      </Text>
+    );
+  }
+
+  return (
+    <Card className="min-w-0 gap-4">
+      <CardHeader>
+        <CardTitle className="leading-snug">{title}</CardTitle>
+      </CardHeader>
+      <CardContent>
+        {data.length > 0 ? (
+          <div className="space-y-3">
+            <div className="overflow-x-auto">
+              <ChartContainer
+                config={requestChartConfig}
+                className="h-64 w-full aspect-auto"
+                style={{ minWidth: data.length * minColumnWidth + 46 }}
+              >
+                <BarChart data={data} margin={{ top: 12, right: 8, bottom: 0, left: 0 }} barCategoryGap="23%">
+                  <CartesianGrid vertical={false} stroke="var(--border)" strokeDasharray="3 4" />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    height={42}
+                    tickLine={false}
+                    tickMargin={10}
+                    axisLine={{ stroke: 'var(--border)' }}
+                    tick={renderTick}
+                  />
+                  <YAxis allowDecimals={false} axisLine={false} tickLine={false} tickMargin={8} width={38} />
+                  <ChartTooltip cursor={false} content={<ChartTooltipContent hideIndicator className="max-w-56 break-words" />} />
+                  <Bar dataKey="count" name="Solicitações" maxBarSize={42} isAnimationActive={false} shape={renderColumn} />
+                </BarChart>
+              </ChartContainer>
+            </div>
+
+            <div role="status" className="flex min-h-11 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-lg border bg-muted/50 px-3 py-2 text-xs">
+              {selected ? (
+                <>
+                  <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{selected.label}</span>
+                  <span className="rounded-md bg-blue-500/10 px-2 py-1 font-semibold tabular-nums text-blue-700 dark:text-blue-300">
+                    {formatRequestCount(selected.count)}
+                  </span>
+                </>
+              ) : (
+                <span className="text-muted-foreground">Selecione uma coluna para ver os detalhes.</span>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex h-64 items-center justify-center text-muted-foreground">
+            Nenhum dado disponível
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'data-criacao' }: DashboardChartsProps) {
   // Type for timeline data with timestamp
@@ -59,24 +351,6 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
   const dateField = getDateField(sortBy);
   const dateFieldLabel = sortBy === 'data-atividade' ? 'Atividade' : sortBy === 'data-conclusao' ? 'Conclusão' : 'Criação';
 
-  // Calculate status distribution
-  const statusData = solicitacoes.reduce((acc, sol) => {
-    const status = sol.solic_status || 'Desconhecido';
-    const existing = acc.find(item => item.name === status);
-    if (existing) {
-      existing.value += 1;
-    } else {
-      acc.push({ name: status, value: 1 });
-    }
-    return acc;
-  }, [] as { name: string; value: number }[]);
-  
-  // Debug logging
-  console.log('[DashboardCharts] Status data:', statusData);
-  statusData.forEach(item => {
-    console.log(`[DashboardCharts] Status: "${item.name}" -> Color: ${getStatusColor(item.name)}`);
-  });
-
   // Calculate timeline (requests by date) - based on sortBy
   const timelineData = solicitacoes.reduce((acc, sol) => {
     const dateValue = sol[dateField];
@@ -91,7 +365,7 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
   }, [] as TimelineItem[])
     .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0)) // Sort by timestamp (oldest first)
     .slice(-7) // Last 7 days
-    .map(({ date, count }) => ({ date, count } as { date: string; count: number })); // Remove timestamp from final data
+    .map(({ date, count }) => ({ label: date, count }));
 
   // Calculate completion rate
   const completedCount = solicitacoes.filter(sol => {
@@ -103,14 +377,14 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
   // Calculate by project
   const projectData = solicitacoes.reduce((acc, sol) => {
     const projeto = sol.solic_projeto || 'Sem Projeto';
-    const existing = acc.find(item => item.name === projeto);
+    const existing = acc.find(item => item.label === projeto);
     if (existing) {
-      existing.value += 1;
+      existing.count += 1;
     } else {
-      acc.push({ name: projeto, value: 1 });
+      acc.push({ label: projeto, count: 1 });
     }
     return acc;
-  }, [] as { name: string; value: number }[]);
+  }, [] as RequestCountDatum[]);
 
   if (isLoading) {
     return (
@@ -129,64 +403,15 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-      {/* Status Distribution */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Distribuição por Status</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {statusData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <PieChart>
-                <Pie
-                  data={statusData}
-                  cx="50%"
-                  cy="50%"
-                  labelLine={false}
-                  label={({ name, value }) => `${name}: ${value}`}
-                  outerRadius={80}
-                  dataKey="value"
-                >
-                  {statusData.map((entry, index) => {
-                    const color = getStatusColor(entry.name);
-                    console.log(`[Pie Cell] ${entry.name} -> ${color}`);
-                    return <Cell key={`cell-${entry.name}-${index}`} fill={color} />;
-                  })}
-                </Pie>
-                <Tooltip />
-              </PieChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-64 flex items-center justify-center text-muted-foreground">
-              Nenhum dado disponível
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <StatusDistributionChart solicitacoes={solicitacoes} />
 
-      {/* Timeline */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Solicitações por Data de {dateFieldLabel} (Últimos 7 dias)</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {timelineData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={timelineData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="date" angle={-45} textAnchor="end" height={80} />
-                <YAxis />
-                <Tooltip />
-                <Bar dataKey="count" fill="#3b82f6" />
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-64 flex items-center justify-center text-muted-foreground">
-              Nenhum dado disponível
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <RequestsColumnChart
+        key={dateField}
+        title={`Solicitações por Data de ${dateFieldLabel} (Últimos 7 dias)`}
+        data={timelineData}
+        formatTick={label => label.split('/').slice(0, 2).join('/')}
+        minColumnWidth={42}
+      />
 
       {/* Completion Rate */}
       <Card>
@@ -209,29 +434,7 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
         </CardContent>
       </Card>
 
-      {/* By Project */}
-      <Card>
-        <CardHeader>
-          <CardTitle>Solicitações por Projeto</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {projectData.length > 0 ? (
-            <ResponsiveContainer width="100%" height={300}>
-              <BarChart data={projectData}>
-                <CartesianGrid strokeDasharray="3 3" />
-                <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} />
-                <YAxis />
-                <Tooltip />
-                <Bar dataKey="value" fill="#3b82f6" />
-              </BarChart>
-            </ResponsiveContainer>
-          ) : (
-            <div className="h-64 flex items-center justify-center text-muted-foreground">
-              Nenhum dado disponível
-            </div>
-          )}
-        </CardContent>
-      </Card>
+      <RequestsColumnChart title="Solicitações por Projeto" data={projectData} />
     </div>
   );
 }
