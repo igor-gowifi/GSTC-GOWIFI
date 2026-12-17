@@ -6,44 +6,25 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Eye, Loader2, ChevronLeft, ChevronRight } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
-import { useFilters } from '@/hooks/useFilters';
+import { useFilters, type FilterState } from '@/hooks/useFilters';
 import { UnifiedFilterPanel } from '@/components/UnifiedFilterPanel';
+import { SolicitacoesExport } from '@/components/SolicitacoesExport';
 import { ResponsavelAgendamento, ResponsavelSolicitacao, useAssignmentAvailability } from '@/components/SolicitacaoAssigneeSelect';
-import * as XLSX from 'xlsx';
 import { toast } from 'sonner';
 import { useLocation, Link } from 'wouter';
-import { formatDatePtBr, formatTimePtBr } from '@/lib/dateFormatter';
+import { formatDatePtBr } from '@/lib/dateFormatter';
 import { useAuth } from '@/_core/hooks/useAuth';
 import Fuse from 'fuse.js';
-import { canFilterByAssignee, canFilterByScheduler } from '@shared/solicitacaoFilters';
+import {
+  canFilterByAssignee, canFilterByScheduler, getSolicitacaoStatusKey, getSolicitacaoStatusLabel,
+  isSolicitacaoAtrasada, solicitacaoOverdueStatus, solicitacaoSearchOptions,
+} from '@shared/solicitacaoFilters';
+import type { ExportFormat, ExportOptions } from '@shared/solicitacaoExport';
+import { supabaseAuth } from '@/services/supabase-auth';
 
 const ITEMS_PER_PAGE = 50;
 
 type SortOption = 'data-criacao-desc' | 'data-criacao-asc' | 'data-atividade-desc' | 'data-atividade-asc' | 'data-conclusao-desc' | 'data-conclusao-asc' | 'status-asc' | 'status-desc';
-
-// Função utilitária para checar se a solicitação está agendada e em atraso (dia anterior a hoje)
-const isSolicitacaoAtrasada = (status?: string, dataAtividadeStr?: string | null): boolean => {
-  if (!status || !dataAtividadeStr) return false;
-  
-  const normalizedStatus = status.toLowerCase().trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-  if (normalizedStatus !== 'agendado') return false;
-
-  // Extrai apenas os números da data YYYY-MM-DD para evitar alteração de fuso horário (UTC)
-  const parts = dataAtividadeStr.split('T')[0].split('-');
-  if (parts.length < 3) return false;
-
-  const ano = parseInt(parts[0], 10);
-  const mes = parseInt(parts[1], 10) - 1; // Mês em JS vai de 0 a 11
-  const dia = parseInt(parts[2], 10);
-
-  // Cria a data no fuso local exato
-  const dataAtividade = new Date(ano, mes, dia, 0, 0, 0, 0);
-
-  const hoje = new Date();
-  hoje.setHours(0, 0, 0, 0);
-
-  return dataAtividade < hoje;
-};
 
 type ResponsibilityFilterProps = {
   label: string;
@@ -78,6 +59,7 @@ export default function Solicitacoes() {
   const canEditScheduling = Boolean(user && user.role !== 'analista');
   const schedulingAvailability = useAssignmentAvailability(canEditScheduling, 'agendamento');
   const [currentPage, setCurrentPage] = useState(1);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>();
   const showAssigneeFilter = canFilterByAssignee(user?.role);
   const showSchedulerFilter = canFilterByScheduler(user?.role);
   const [assigneeId, setAssigneeId] = useState<string>();
@@ -92,7 +74,7 @@ export default function Solicitacoes() {
   });
   const [sortBy, setSortBy] = useState<SortOption>('data-criacao-desc');
   const [, navigate] = useLocation();
-  const { filters, updateFilter, getActiveFilterCount, getActiveFilters } = useFilters();
+  const { filters, updateFilter, updateFilters, clearFilters, getActiveFilterCount, getActiveFilters } = useFilters();
   const [debouncedSearchTerm, setDebouncedSearchTerm] = useState(filters.searchTerm || '');
 
   // Debounce search term
@@ -103,31 +85,28 @@ export default function Solicitacoes() {
     return () => clearTimeout(timer);
   }, [filters.searchTerm]);
 
-  // Fetch filtered solicitacoes (including cidade and uf)
-  const { data: filteredSolicitacoes = [], isLoading } = trpc.solicitacoes.filter.useQuery(
-    {
-      searchTerm: '', // Empty search - we'll use Fuse.js on client
-      assigneeId: showAssigneeFilter && assignmentAvailability === 'available' ? assigneeId : undefined,
-      schedulerId: showSchedulerFilter && schedulingAvailability === 'available' ? schedulerId : undefined,
-      status: filters.status || '',
-      projeto: filters.projeto || '',
-      servico: filters.servico || '',
-      cidade: filters.cidade || '', // <-- Adicionado
-      uf: filters.uf || '',         // <-- Adicionado
-      dia: filters.dia as any,
-      semana: filters.semana as any,
-      sortBy: sortBy || '',
-      mes: filters.mes || '',
-      ano: filters.ano || '',
-      empresaParceira: filters.empresaParceira || '',
-      dataAtividadeStart: filters.dataAtividadeStart || '',
-      dataAtividadeEnd: filters.dataAtividadeEnd || '',
-      dataCriacaoStart: filters.dataCriacaoStart || '',
-      dataCriacaoEnd: filters.dataCriacaoEnd || '',
-      dataConclusaoStart: filters.dataConclusaoStart || '',
-      dataConclusaoEnd: filters.dataConclusaoEnd || '',
-    }
-  );
+  const requestFilters = {
+    assigneeId: showAssigneeFilter && assignmentAvailability === 'available' ? assigneeId : undefined,
+    schedulerId: showSchedulerFilter && schedulingAvailability === 'available' ? schedulerId : undefined,
+    status: filters.status,
+    projeto: filters.projeto,
+    servico: filters.servico,
+    cidade: filters.cidade,
+    uf: filters.uf,
+    dia: filters.dia,
+    semana: filters.semana,
+    sortBy,
+    mes: filters.mes,
+    ano: filters.ano,
+    empresaParceira: filters.empresaParceira,
+    dataAtividadeStart: filters.dataAtividadeStart,
+    dataAtividadeEnd: filters.dataAtividadeEnd,
+    dataCriacaoStart: filters.dataCriacaoStart,
+    dataCriacaoEnd: filters.dataCriacaoEnd,
+    dataConclusaoStart: filters.dataConclusaoStart,
+    dataConclusaoEnd: filters.dataConclusaoEnd,
+  };
+  const { data: filteredSolicitacoes = [], isLoading } = trpc.solicitacoes.filter.useQuery(requestFilters);
 
   // Fuse.js fuzzy search
   const fuseSearchResults = useMemo(() => {
@@ -135,17 +114,7 @@ export default function Solicitacoes() {
       return filteredSolicitacoes;
     }
 
-    const fuse = new Fuse(filteredSolicitacoes, {
-      keys: [
-        { name: 'solic_nome', weight: 0.4 },
-        { name: 'solic_projeto', weight: 0.3 },
-        { name: 'solic_servico', weight: 0.2 },
-        { name: 'solic_freshdesk', weight: 0.2 },
-        { name: 'solic_contato_local', weight: 0.1 },
-      ],
-      threshold: 0.3,
-      minMatchCharLength: 2,
-    });
+    const fuse = new Fuse(filteredSolicitacoes, solicitacaoSearchOptions);
 
     return fuse.search(debouncedSearchTerm).map((result) => result.item);
   }, [filteredSolicitacoes, debouncedSearchTerm]);
@@ -189,78 +158,69 @@ export default function Solicitacoes() {
 
   const activeFilterCount = getActiveFilterCount();
   const activeFilters = getActiveFilters();
+  const exportFilters = [...activeFilters];
+  if (requestFilters.assigneeId) exportFilters.push('Responsável pela OS');
+  if (requestFilters.schedulerId) exportFilters.push('Responsável pelo agendamento');
 
-  const handleExport = () => {
-    try {
-      const exportData = filteredSolicitacoes.map((sol: any, index: number) => ({
-        '#': index + 1,
-        'ID': sol.id,
-        'Nome da Atividade': sol.solic_nome || '',
-        'Projeto': sol.solic_projeto || '',
-        'Serviço': sol.solic_servico || '',
-        'Operadora': sol.solic_operadora || '',
-        'Ticket Freshdesk': sol.solic_freshdesk || '',
-        'Contato Local': sol.solic_contato_local || '',
-        'Rua': sol.solic_rua || '',
-        'Número': sol.solic_numero || '',
-        'Complemento': sol.solic_complemento || '',
-        'Bairro': sol.solic_bairro || '',
-        'Cidade': sol.solic_cidade || '',
-        'UF': sol.solic_uf || '',
-        'CEP': sol.solic_cep || '',
-        'Latitude': sol.solic_latitude || '',
-        'Longitude': sol.solic_longitude || '',
-        'Data de Criação': formatDatePtBr(sol.solic_data_criacao),
-        'Data da Atividade': formatDatePtBr(sol.solic_data_atividade),
-        'Hora da Atividade': sol.solic_hora_atividade || '',
-        'Data de Conclusão': formatDatePtBr(sol.solic_data_conclusao),
-        'Horário de Chegada': formatTimePtBr(sol.solic_horario_chegada),
-        'Horário de Liberação': formatTimePtBr(sol.solic_horario_liberacao),
-        'Horário de Término': formatTimePtBr(sol.solic_horario_termino),
-        'Status': sol.solic_status || '',
-        'Faturamento': sol.solic_faturamento || '',
-        'Técnico': sol.solic_tecnico_nome || '',
-        'CPF do Técnico': sol.solic_tecnico_cpf || '',
-        'Telefone do Técnico': sol.solic_tecnico_telefone || '',
-        'Empresa Parceira': sol.solic_empresa_parceira || '',
-        'Observações': sol.solic_observacoes || '',
-      }));
+  function handlePanelFilterChange(nextFilters: Partial<FilterState>) {
+    updateFilters(nextFilters);
+    setCurrentPage(1);
+  }
 
-      const ws = XLSX.utils.json_to_sheet(exportData);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, 'Solicitações');
-      
-      ws['!cols'] = [
-        { wch: 4 }, { wch: 10 }, { wch: 25 }, { wch: 15 }, { wch: 15 }, { wch: 15 },
-        { wch: 15 }, { wch: 15 }, { wch: 20 }, { wch: 10 }, { wch: 15 }, { wch: 15 },
-        { wch: 15 }, { wch: 5 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 15 },
-        { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 }, { wch: 15 },
-        { wch: 15 }, { wch: 12 }, { wch: 20 }, { wch: 15 }, { wch: 15 }, { wch: 20 },
-        { wch: 30 }
-      ];
-      
-      const now = new Date();
-      const fileName = `solicitacoes_${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}-${String(now.getMinutes()).padStart(2, '0')}-${String(now.getSeconds()).padStart(2, '0')}.xlsx`;
-      XLSX.writeFile(wb, fileName);
-      toast.success(`Solicitações exportadas com sucesso! (${filteredSolicitacoes.length} registros)`);
-    } catch (error) {
-      console.error('Erro ao exportar:', error);
-      toast.error('Erro ao exportar solicitações');
+  function handleClearFilters() {
+    clearFilters();
+    setAssigneeId(undefined);
+    setSchedulerId(undefined);
+    setDebouncedSearchTerm('');
+    setCurrentPage(1);
+  }
+
+  async function handleExport(options: ExportOptions, applyFilters: boolean): Promise<'downloaded' | 'empty'> {
+    if (!exportFormat) throw new Error('Formato de exportação inválido');
+    const { data: { session } } = await supabaseAuth.auth.getSession();
+    if (!session?.access_token) throw new Error('Sessão indisponível');
+
+    const selection = applyFilters ? { ...requestFilters, searchTerm: debouncedSearchTerm } : { sortBy };
+    const response = await fetch(`/api/solicitacoes/export.${exportFormat}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({ ...selection, ...options }),
+    });
+    if (response.status === 204) return 'empty';
+    const expectedType = exportFormat === 'csv'
+      ? 'text/csv'
+      : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    if (!response.ok || !response.headers.get('Content-Type')?.startsWith(expectedType)) {
+      throw new Error('Falha na exportação de solicitações');
     }
-  };
 
-  const getStatusColor = (status: string) => {
-    const normalizedStatus = (status || '')
-      .toLowerCase()
-      .trim()
-      .normalize('NFD')
-      .replace(/[\u0300-\u036f]/g, '');
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = response.headers.get('Content-Disposition')?.match(/filename="(solicitacoes_[\dT-]+\.(?:csv|xlsx))"/)?.[1]
+      ?? `solicitacoes.${exportFormat}`;
+    document.body.append(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    toast.success('Download de solicitações iniciado.');
+    return 'downloaded';
+  }
+
+  const getStatusColor = (status?: string | null) => {
+    const normalizedStatus = getSolicitacaoStatusKey(status);
     switch(normalizedStatus) {
       case 'pendente':
         return 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900 dark:text-yellow-200';
       case 'agendado':
         return 'bg-blue-100 text-blue-800 dark:bg-blue-900 dark:text-blue-200';
-      case 'concluido':
+      case 'concluído':
         return 'bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200';
       case 'improdutivo':
         return 'bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200';
@@ -286,12 +246,11 @@ export default function Solicitacoes() {
         <div className="lg:hidden mb-6">
           <UnifiedFilterPanel
             filters={filters}
-            onFilterChange={(newFilters) => {
-              Object.entries(newFilters).forEach(([key, value]) => {
-                updateFilter(key as any, value as string);
-              });
-            }}
-            onExport={handleExport}
+            onFilterChange={handlePanelFilterChange}
+            onClearFilters={handleClearFilters}
+            hasResponsibilityFilters={Boolean(assigneeId || schedulerId)}
+            onExport={() => setExportFormat('xlsx')}
+            onExportCsv={() => setExportFormat('csv')}
             currentSortBy={sortBy}
             showExportButton={true}
           />
@@ -416,11 +375,12 @@ export default function Solicitacoes() {
                           {/* Badge do Status / Atrasado */}
                           {atrasado ? (
                             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-red-600 text-white shadow-sm">
-                              Agendado (Atrasado)
+                              {getSolicitacaoStatusKey(sol.solic_status) === solicitacaoOverdueStatus
+                                ? 'Atrasado' : 'Agendado (Atrasado)'}
                             </span>
                           ) : (
                             <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getStatusColor(sol.solic_status)}`}>
-                              {sol.solic_status || 'N/A'}
+                              {sol.solic_status ? getSolicitacaoStatusLabel(sol.solic_status) : 'N/A'}
                             </span>
                           )}
                         </div>
@@ -559,21 +519,30 @@ export default function Solicitacoes() {
           </div>
 
           {/* Right Sidebar: Unified Filter Panel */}
-          <div className="hidden lg:block w-80 sticky top-6 h-fit">
+          <aside aria-label="Filtros de solicitações" className="sticky top-6 hidden w-80 shrink-0 lg:block">
             <UnifiedFilterPanel
+              scrollableSidebar
               filters={filters}
               currentSortBy={sortBy}
-              onFilterChange={(newFilters) => {
-                Object.entries(newFilters).forEach(([key, value]) => {
-                  updateFilter(key as any, value as string);
-                });
-              }}
-              onExport={handleExport}
+              onFilterChange={handlePanelFilterChange}
+              onClearFilters={handleClearFilters}
+              hasResponsibilityFilters={Boolean(assigneeId || schedulerId)}
+              onExport={() => setExportFormat('xlsx')}
+              onExportCsv={() => setExportFormat('csv')}
               showExportButton={true}
             />
-          </div>
+          </aside>
         </div>
       </div>
+      {exportFormat && (
+        <SolicitacoesExport
+          format={exportFormat}
+          sortBy={sortBy}
+          activeFilters={exportFilters}
+          onClose={() => setExportFormat(undefined)}
+          onExport={handleExport}
+        />
+      )}
     </div>
   );
 }

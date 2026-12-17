@@ -3,25 +3,17 @@
 import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { cn } from '@/lib/utils';
 import { X } from 'lucide-react';
 import { useState, useMemo } from 'react';
 import { trpc } from '@/lib/trpc';
+import { SERVICOS } from '@/hooks/useSolicitacaoOptions';
+import {
+  getDateFieldDisplayName, getDateFieldFromSortBy, getSolicitacaoCalendarDate,
+  getSolicitacaoStatusKey, getSolicitacaoStatusLabel, solicitacaoOverdueStatus, solicitacaoStatusDefaults,
+} from '@shared/solicitacaoFilters';
 
-const STATUS_OPTIONS = ['Pendente', 'Agendado', 'Concluído', 'Improdutivo'];
-const STATUS_DISPLAY: Record<string, string> = {
-  'Pendente': 'Pendente',
-  'Agendado': 'Agendado',
-  'Concluído': 'Concluído',
-  'Improdutivo': 'Improdutivo',
-  'Cancelado': 'Cancelado'
-};
-const STATUS_VALUES: Record<string, string> = {
-  'Pendente': 'pendente',
-  'Agendado': 'agendado',
-  'Concluído': 'concluído',
-  'Improdutivo': 'improdutivo',
-  'Cancelado': 'Cancelado'
-};
+const allStatusesValue = '__all__';
 const GRUPOS_PROJETO = [
   'WiFi Seguro',
   'Projetos Especiais',
@@ -64,8 +56,6 @@ const MESES = [
   { value: '11', label: 'Novembro' },
   { value: '12', label: 'Dezembro' },
 ];
-const ANOS = Array.from({ length: 10 }, (_, i) => (2026 + i).toString());
-
 const SEMANAS = [
   { value: 'esta-semana', label: 'Esta semana' },
   { value: 'semana-passada', label: 'Semana passada' },
@@ -77,6 +67,7 @@ const SEMANAS = [
 ];
 
 interface UnifiedFilterPanelProps {
+  scrollableSidebar?: boolean;
   filters: {
     searchTerm?: string;
     status?: string;
@@ -97,16 +88,37 @@ interface UnifiedFilterPanelProps {
     dataConclusaoEnd?: string;
   };
   onFilterChange: (filters: any) => void;
+  onClearFilters?: () => void;
+  hasResponsibilityFilters?: boolean;
   onExport?: () => void;
+  onExportCsv?: () => void;
   currentSortBy?: string;
   showExportButton?: boolean;
 }
 
-export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentSortBy, showExportButton = false }: UnifiedFilterPanelProps) {
+export function UnifiedFilterPanel({
+  scrollableSidebar = false, filters, onFilterChange, onClearFilters, hasResponsibilityFilters = false,
+  onExport, onExportCsv, currentSortBy, showExportButton = false,
+}: UnifiedFilterPanelProps) {
   const [isExpanded, setIsExpanded] = useState(true);
 
   // Fetch all solicitacoes to extract unique values dynamically
   const { data: allSolicitacoes = [] } = trpc.solicitacoes.list.useQuery();
+  const { data: observedStatuses = [] } = trpc.solicitacoes.statusOptions.useQuery();
+  const selectedStatus = filters.status ? getSolicitacaoStatusKey(filters.status) : allStatusesValue;
+  const statusOptions = new Set<string>([...solicitacaoStatusDefaults, solicitacaoOverdueStatus, ...observedStatuses]);
+  if (filters.status) statusOptions.add(selectedStatus);
+  const dateField = getDateFieldFromSortBy(currentSortBy);
+  const currentYear = getSolicitacaoCalendarDate().slice(0, 4);
+  const anos = useMemo(() => {
+    const years = new Set([currentYear]);
+    for (const row of allSolicitacoes) {
+      const year = row[dateField]?.slice(0, 4);
+      if (year && /^\d{4}$/.test(year)) years.add(year);
+    }
+    if (filters.ano) years.add(filters.ano);
+    return [...years].sort().reverse();
+  }, [allSolicitacoes, currentYear, dateField, filters.ano]);
 
   // Extract unique values from data
   const projetos = useMemo(() => {
@@ -115,7 +127,8 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
   }, [allSolicitacoes]);
 
   const servicos = useMemo(() => {
-    return Array.from(new Set(allSolicitacoes.map((s: any) => s.solic_servico).filter(Boolean)));
+    const observedServices = allSolicitacoes.map(row => row.solic_servico).filter(Boolean);
+    return [...new Set<string>([...SERVICOS, ...observedServices])];
   }, [allSolicitacoes]);
 
   const ufs = useMemo(() => {
@@ -146,6 +159,10 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
   };
 
   const handleClearFilters = () => {
+    if (onClearFilters) {
+      onClearFilters();
+      return;
+    }
     onFilterChange({
       searchTerm: '',
       status: '',
@@ -154,10 +171,14 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
       cidade: '',
       uf: '',
       empresaParceira: '',
+      dia: '',
       semana: '',
       mes: '',
       ano: '',
       sortBy: '',
+      dataCriacao: '',
+      dataAtividade: '',
+      dataConclusao: '',
       dataCriacaoStart: '',
       dataCriacaoEnd: '',
       dataAtividadeStart: '',
@@ -167,12 +188,12 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
     });
   };
 
-  const hasActiveFilters = Object.values(filters).some(v => v);
+  const hasActiveFilters = hasResponsibilityFilters || Object.values(filters).some(Boolean);
 
   return (
-    <div className="sticky top-4 h-fit">
-      <Card className="w-80 bg-background border border-border h-full flex flex-col">
-        <div className="p-4 border-b border-border flex items-center justify-between">
+    <div className={scrollableSidebar ? undefined : 'sticky top-4 h-fit'}>
+      <Card className={cn('bg-background border border-border flex flex-col', scrollableSidebar ? 'w-full max-h-[calc(100dvh_-_3rem)]' : 'w-80 h-full')}>
+        <div className="p-4 border-b border-border flex shrink-0 items-center justify-between">
           <h3 className="font-semibold text-foreground">Filtros</h3>
           <button
             onClick={() => setIsExpanded(!isExpanded)}
@@ -183,13 +204,13 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
         </div>
 
         {isExpanded && (
-          <div className="p-4 space-y-4 flex-1 overflow-y-auto">
+          <div className="p-4 space-y-4 min-h-0 flex-1 overflow-y-auto">
             {/* Context Info */}
             {currentSortBy && (
               <div className="p-3 bg-blue-50 dark:bg-blue-950 rounded-md border border-blue-200 dark:border-blue-800">
                 <p className="text-xs text-blue-600 dark:text-blue-300 mb-1 font-semibold">Filtros baseados em:</p>
                 <p className="text-sm font-bold text-blue-700 dark:text-blue-200">
-                  {currentSortBy.includes('atividade') ? 'Data de Atividade' : currentSortBy.includes('conclusao') ? 'Data de Conclusão' : 'Data de Criação'}
+                  {getDateFieldDisplayName(dateField)}
                 </p>
               </div>
             )}
@@ -197,14 +218,14 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
             {/* Status */}
             <div>
               <label className="text-sm font-medium text-foreground mb-2 block">Status</label>
-              <Select value={filters.status || 'all'} onValueChange={(value) => onFilterChange({ ...filters, status: value === 'all' ? '' : value })}>
-                <SelectTrigger className="h-9">
+              <Select value={selectedStatus} onValueChange={value => onFilterChange({ ...filters, status: value === allStatusesValue ? '' : value })}>
+                <SelectTrigger className="h-9" aria-label="Status">
                   <SelectValue placeholder="Selecionar status" />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="all">Todos</SelectItem>
-                  {STATUS_OPTIONS.map((status: string) => (
-                    <SelectItem key={status} value={STATUS_VALUES[status]}>{STATUS_DISPLAY[status]}</SelectItem>
+                  <SelectItem value={allStatusesValue}>Todos</SelectItem>
+                  {[...statusOptions].map(status => (
+                    <SelectItem key={status} value={status}>{getSolicitacaoStatusLabel(status)}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -331,7 +352,7 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">Todos</SelectItem>
-                  {ANOS.map(ano => (
+                  {anos.map(ano => (
                     <SelectItem key={ano} value={ano}>{ano}</SelectItem>
                   ))}
                 </SelectContent>
@@ -351,6 +372,11 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
                   Limpar Filtros
                 </Button>
               )}
+              {onExportCsv && (
+                <Button type="button" size="sm" onClick={onExportCsv} className="w-full">
+                  Exportar CSV
+                </Button>
+              )}
               {showExportButton && onExport && (
                 <Button
                   variant="outline"
@@ -358,7 +384,7 @@ export function UnifiedFilterPanel({ filters, onFilterChange, onExport, currentS
                   onClick={onExport}
                   className="w-full"
                 >
-                  Exportar
+                  {onExportCsv ? 'Exportar Excel' : 'Exportar'}
                 </Button>
               )}
             </div>

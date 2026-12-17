@@ -2,10 +2,11 @@ import { useState, type ComponentProps } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { BarChart, Bar, Rectangle, Text, PieChart, Pie, Cell, Sector, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, type PieLabelRenderProps } from 'recharts';
+import { getSolicitacaoStatusKey, getSolicitacaoStatusLabel } from '@shared/solicitacaoFilters';
 
 interface Solicitacao {
   solic_id?: string;
-  solic_status?: string;
+  solic_status?: string | null;
   solic_data_criacao?: string;
   solic_data_conclusao?: string;
   solic_projeto?: string;
@@ -20,12 +21,10 @@ interface DashboardChartsProps {
 
 // Status colors: Agendado (blue), Concluído (green), Pendente (yellow), Improdutivo (red)
 const getStatusColor = (status: string): string => {
-  const normalizedStatus = status?.toLowerCase().trim() || '';
-  // Match exact status values from database (singular forms)
+  const normalizedStatus = getSolicitacaoStatusKey(status);
   switch (normalizedStatus) {
     case 'agendado':
       return '#3b82f6'; // Blue
-    case 'concluido':
     case 'concluído':
       return '#10b981'; // Green
     case 'pendente':
@@ -71,7 +70,7 @@ function StatusDistributionChart({ solicitacoes }: { solicitacoes: Solicitacao[]
 
   // Calculate status distribution
   const statusData = solicitacoes.reduce((acc, sol) => {
-    const status = sol.solic_status || 'Desconhecido';
+    const status = getSolicitacaoStatusLabel(sol.solic_status);
     const existing = acc.find(item => item.name === status);
     if (existing) {
       existing.value += 1;
@@ -368,10 +367,7 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
     .map(({ date, count }) => ({ label: date, count }));
 
   // Calculate completion rate
-  const completedCount = solicitacoes.filter(sol => {
-    const status = sol.solic_status?.toLowerCase().trim() || '';
-    return status === 'concluído' || status === 'concluido';
-  }).length;
+  const completedCount = solicitacoes.filter(sol => getSolicitacaoStatusKey(sol.solic_status) === 'concluído').length;
   const completionRate = solicitacoes.length > 0 ? Math.round((completedCount / solicitacoes.length) * 100) : 0;
 
   // Calculate by project

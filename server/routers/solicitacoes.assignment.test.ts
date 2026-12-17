@@ -91,9 +91,12 @@ describe("Pessoa responsável pela OS", () => {
     expect(supabase.auth.admin.listUsers).toHaveBeenNthCalledWith(2, { page: 2, perPage: 100 });
   });
 
-  it("salva o usuário autenticado quando a opção é atribuir a mim", async () => {
+  it.each([
+    { selected: "me", expectedId: creatorId, expectedName: "Beatriz" },
+    { selected: assigneeId, expectedId: assigneeId, expectedName: "Ana" },
+  ])("permite trocar o responsável de uma OS existente para $expectedName", async ({ selected, expectedId, expectedName }) => {
     supabase.auth.admin.getUserById.mockResolvedValue({
-      data: { user: authUser(creatorId, "Beatriz") },
+      data: { user: authUser(expectedId, expectedName) },
       error: null,
     });
     const query = {
@@ -101,49 +104,46 @@ describe("Pessoa responsável pela OS", () => {
       eq: vi.fn().mockReturnThis(),
       select: vi.fn().mockReturnThis(),
       maybeSingle: vi.fn().mockResolvedValue({
-        data: { id: 489, solic_atribuido_a: creatorId, solic_atribuido_a_nome: "Beatriz" },
+        data: { id: 489, solic_atribuido_a: expectedId, solic_atribuido_a_nome: expectedName },
         error: null,
       }),
     };
     supabase.from.mockReturnValue(query);
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.assign({ id: "489", assigneeId: "me" })).resolves.toMatchObject({
-      assigneeId: creatorId,
-      assigneeName: "Beatriz",
+    await expect(caller.assign({ id: "489", assigneeId: selected })).resolves.toMatchObject({
+      assigneeId: expectedId,
+      assigneeName: expectedName,
     });
-    expect(supabase.auth.admin.getUserById).toHaveBeenCalledWith(creatorId);
+    expect(supabase.auth.admin.getUserById).toHaveBeenCalledWith(expectedId);
     expect(query.update).toHaveBeenCalledWith({
-      solic_atribuido_a: creatorId,
-      solic_atribuido_a_nome: "Beatriz",
+      solic_atribuido_a: expectedId,
+      solic_atribuido_a_nome: expectedName,
       solic_atualizado_por: creator.email,
     });
     expect(query.eq).toHaveBeenCalledWith("solic_ativo", true);
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ idDocumento: "489" }));
   });
 
-  it("grava o nome de quem criou e de quem recebeu a nova OS", async () => {
-    supabase.auth.admin.getUserById.mockResolvedValue({
-      data: { user: authUser(assigneeId, "Ana") },
-      error: null,
-    });
+  it.each([{}, { assigneeId: null }, { assigneeId }])("atribui a nova OS ao autor com os dados de criação %j", async legacyInput => {
     const insert = vi.fn(([row]) => ({
       select: vi.fn().mockResolvedValue({ data: [{ id: 489, ...row }], error: null }),
     }));
     supabase.from.mockReturnValue({ insert });
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", assigneeId })).resolves.toMatchObject({
+    await expect(caller.create({ nomeAtividade: "OS teste", ...legacyInput })).resolves.toMatchObject({
       creatorName: "Beatriz",
-      assigneeId,
-      assigneeName: "Ana",
+      assigneeId: creatorId,
+      assigneeName: "Beatriz",
     });
     expect(insert).toHaveBeenCalledWith([expect.objectContaining({
       solic_criado_por: creator.email,
       solic_criado_por_nome: "Beatriz",
-      solic_atribuido_a: assigneeId,
-      solic_atribuido_a_nome: "Ana",
+      solic_atribuido_a: creatorId,
+      solic_atribuido_a_nome: "Beatriz",
     })]);
+    expect(supabase.auth.admin.getUserById).not.toHaveBeenCalled();
   });
 
   it("detecta quando as colunas ficam disponíveis sem reiniciar o servidor", async () => {
@@ -161,40 +161,14 @@ describe("Pessoa responsável pela OS", () => {
     expect(query.limit).toHaveBeenCalledWith(0);
   });
 
-  it("cria a OS sem responsável enquanto a tabela ainda usa o esquema antigo", async () => {
-    const insert = vi.fn()
-      .mockReturnValueOnce({
-        select: vi.fn().mockResolvedValue({ data: null, error: missingAssignmentColumn }),
-      })
-      .mockImplementationOnce(([row]) => ({
-        select: vi.fn().mockResolvedValue({ data: [{ id: 489, ...row }], error: null }),
-      }));
-    supabase.from.mockReturnValue({ insert });
-
-    const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", assigneeId: null })).resolves.toMatchObject({
-      creatorName: creator.email,
-      assigneeId: null,
-    });
-    const [row] = insert.mock.calls[1][0];
-    expect(row).not.toHaveProperty("solic_criado_por_nome");
-    expect(row).not.toHaveProperty("solic_atribuido_a");
-    expect(row).not.toHaveProperty("solic_atribuido_a_nome");
-    expect(logAuditEvent).toHaveBeenCalledTimes(1);
-  });
-
-  it("pede a atualização do banco se houver seleção explícita de um responsável", async () => {
-    supabase.auth.admin.getUserById.mockResolvedValue({
-      data: { user: authUser(creatorId, "Beatriz") },
-      error: null,
-    });
+  it("pede a atualização do banco quando a tabela ainda não aceita a atribuição obrigatória", async () => {
     const insert = vi.fn().mockReturnValue({
       select: vi.fn().mockResolvedValue({ data: null, error: missingAssignmentColumn }),
     });
     supabase.from.mockReturnValue({ insert });
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", assigneeId: "me" }))
+    await expect(caller.create({ nomeAtividade: "OS teste" }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(insert).toHaveBeenCalledTimes(1);
     expect(logAuditEvent).not.toHaveBeenCalled();
@@ -303,18 +277,14 @@ describe("Pessoa responsável pelo agendamento", () => {
   });
 
   it("permite criar uma OS com responsável e sem agendamento antes da migração", async () => {
-    supabase.auth.admin.getUserById.mockResolvedValue({
-      data: { user: authUser(assigneeId, "Ana") },
-      error: null,
-    });
     const insert = vi.fn(([row]) => ({
       select: vi.fn().mockResolvedValue({ data: [{ id: 489, ...row }], error: null }),
     }));
     supabase.from.mockReturnValue({ insert });
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", assigneeId, schedulerId: null }))
-      .resolves.toMatchObject({ assigneeId, schedulerId: null });
+    await expect(caller.create({ nomeAtividade: "OS teste", schedulerId: null }))
+      .resolves.toMatchObject({ assigneeId: creatorId, schedulerId: null });
     expect(insert.mock.calls[0][0][0]).not.toHaveProperty("solic_agendamento_responsavel_id");
   });
 

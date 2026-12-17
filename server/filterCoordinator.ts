@@ -6,7 +6,10 @@
 
 import { isDateInDay, isDateInMonth, isDateInYear } from './filterHelper';
 import { getWeekRange, isDateInWeekRange } from './weekHelper';
-import { getDateFieldFromSortBy, type DateFieldType } from './filterHelper';
+import { getDateFieldFromSortBy } from './filterHelper';
+import {
+  getSolicitacaoCalendarDate, getSolicitacaoStatusKey, isSolicitacaoAtrasada, solicitacaoOverdueStatus,
+} from '../shared/solicitacaoFilters';
 
 export interface FilterInput {
   searchTerm?: string;
@@ -31,7 +34,7 @@ export interface Solicitacao {
   solic_nome?: string;
   solic_projeto?: string;
   solic_servico?: string;
-  solic_status?: string;
+  solic_status?: string | null;
   solic_contato_local?: string;
   solic_observacoes?: string;
   solic_freshdesk?: string;
@@ -39,6 +42,8 @@ export interface Solicitacao {
   solic_data_atividade?: string;
   solic_data_conclusao?: string;
   solic_tecnico_id?: string;
+  solic_empresa_parceira?: string | null;
+  tecnicos?: { tec_empresa_parceira?: string | null } | null;
   [key: string]: any;
 }
 
@@ -121,10 +126,12 @@ function applySearchFilter(data: Solicitacao[], searchTerm: string): Solicitacao
  * Apply status filter
  */
 function applyStatusFilter(data: Solicitacao[], status: string): Solicitacao[] {
-  return data.filter(sol => {
-    const solStatus = (sol.solic_status || '').toLowerCase();
-    return solStatus.includes(status.toLowerCase());
-  });
+  const key = getSolicitacaoStatusKey(status);
+  if (key === solicitacaoOverdueStatus) {
+    const today = getSolicitacaoCalendarDate();
+    return data.filter(sol => isSolicitacaoAtrasada(sol.solic_status, sol.solic_data_atividade, today));
+  }
+  return data.filter(sol => getSolicitacaoStatusKey(sol.solic_status) === key);
 }
 
 /**
@@ -148,7 +155,7 @@ function applyDateFilters(data: Solicitacao[], input: FilterInput): Solicitacao[
     const dateValue = sol[dateField as keyof typeof sol];
     if (!dateValue) return false;
 
-    const date = new Date(dateValue as string);
+    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateValue) ? `${dateValue}T00:00:00` : dateValue);
 
     // If day filter is set, check it
     if (input.dia) {

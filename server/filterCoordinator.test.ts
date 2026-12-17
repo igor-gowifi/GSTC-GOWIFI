@@ -165,6 +165,17 @@ describe('Filter Coordinator', () => {
   });
 
   describe('Date-based Filters with sortBy', () => {
+    it('preserva o dia e o mês de uma data de calendário', () => {
+      const rows = [
+        { id: '1', solic_data_atividade: '2026-11-30' },
+        { id: '2', solic_data_atividade: '2026-12-01' },
+      ];
+      const result = applyCoordinatedFilters(rows, {
+        sortBy: 'data-atividade-asc', mes: '12', ano: '2026',
+      });
+      expect(result.map(row => row.id)).toEqual(['2']);
+    });
+
     it('should filter by creation date when sortBy is data-criacao', () => {
       const input: FilterInput = {
         dia: 'hoje',

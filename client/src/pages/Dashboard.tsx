@@ -21,6 +21,7 @@ export default function Dashboard() {
       searchTerm: filters.searchTerm,
       status: filters.status || '',
       projeto: filters.projeto || '',
+      servico: filters.servico || '',
       dia: filters.dia as any,
       semana: filters.semana as any,
       mes: filters.mes || '',

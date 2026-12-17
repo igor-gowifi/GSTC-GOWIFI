@@ -3,38 +3,7 @@
  * All filters (dia, semana, mês, ano) use the date field selected in sortBy
  */
 
-export type DateFieldType = 'solic_data_criacao' | 'solic_data_atividade' | 'solic_data_conclusao';
-
-/**
- * Determine which date field to use for filtering based on sortBy
- * Default: solic_data_criacao (creation date)
- */
-export function getDateFieldFromSortBy(sortBy?: string): DateFieldType {
-  if (!sortBy) return 'solic_data_criacao';
-  
-  if (sortBy.includes('atividade')) {
-    return 'solic_data_atividade';
-  } else if (sortBy.includes('conclusao')) {
-    return 'solic_data_conclusao';
-  }
-  
-  return 'solic_data_criacao';
-}
-
-/**
- * Get display name for the current date field being filtered
- */
-export function getDateFieldDisplayName(dateField: DateFieldType): string {
-  switch (dateField) {
-    case 'solic_data_atividade':
-      return 'Data de Atividade';
-    case 'solic_data_conclusao':
-      return 'Data de Conclusão';
-    case 'solic_data_criacao':
-    default:
-      return 'Data de Criação';
-  }
-}
+export { getDateFieldFromSortBy, getDateFieldDisplayName, type DateFieldType } from '../shared/solicitacaoFilters';
 
 /**
  * Check if a date matches a specific day (hoje, ontem, amanha)

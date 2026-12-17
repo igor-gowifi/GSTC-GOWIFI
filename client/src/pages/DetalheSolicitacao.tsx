@@ -17,6 +17,10 @@ import { ResponsavelAgendamento, ResponsavelSolicitacao, useAssignmentAvailabili
 import { buscarEnderecoPorCEP, converterEnderecoViaCEP } from '@/utils/cepLookup';
 import { aplicarMascaraCEP } from '@/utils/masks';
 import { useSolicitacaoOptions } from '@/hooks/useSolicitacaoOptions';
+import {
+  getSolicitacaoStatusKey, getSolicitacaoStatusLabel, isSolicitacaoAtrasada,
+  solicitacaoOverdueStatus, solicitacaoStatusDefaults,
+} from '@shared/solicitacaoFilters';
 
 export default function DetalheSolicitacao() {
   const { user } = useAuth();
@@ -34,7 +38,12 @@ export default function DetalheSolicitacao() {
 
   const { GRUPOS_PROJETO, SERVICOS, OPERADORAS } = useSolicitacaoOptions();
   
-  const { data: solicitacoesData = [] } = trpc.solicitacoes.list.useQuery();
+  const { data: solicitacaoData, isLoading: isLoadingSolicitacao } = trpc.solicitacoes.getById.useQuery(
+    { id: pathId ?? '' },
+    { enabled: Boolean(pathId) },
+  );
+  const solicitacao = solicitacaoData?.solic_ativo === false ? null : solicitacaoData;
+  const { data: observedStatuses = [] } = trpc.solicitacoes.statusOptions.useQuery(undefined, { enabled: isEditMode });
   const { data: tecnicos = [] } = trpc.tecnicos.list.useQuery();
   const sendToFreshdesk = trpc.solicitacoes.sendToFreshdesk.useMutation();
   const deleteMutation = trpc.solicitacoes.delete.useMutation();
@@ -93,11 +102,6 @@ export default function DetalheSolicitacao() {
 };
 
 
-  const solicitacao = useMemo(() => {
-    if (!pathId) return null;
-    return solicitacoesData.find((s: any) => String(s.id) === String(pathId));
-  }, [solicitacoesData, pathId]);
-
   const tecnicoAssociado = useMemo(() => {
     if (!formData.solic_tecnico_id) return null;
     return tecnicos.find((t: any) => String(t.id) === String(formData.solic_tecnico_id));
@@ -133,21 +137,6 @@ Procurar por: ${formData.solic_contato_local || 'N/A'}
 Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
   }, [formData, tecnicoAssociado]);
 
-  // Mapeamento de valores antigos do banco para novos valores
-  const statusMapping: Record<string, string> = {
-    'Pendente': 'pendente',
-    'pendente': 'pendente',
-    'Em Progresso': 'agendado',
-    'em_progresso': 'agendado',
-    'atribuidas': 'agendado',
-    'atribuido': 'agendado',
-    'Concluido': 'concluido',
-    'concluido': 'concluido',
-    'Cancelado': 'improdutivo',
-    'cancelado': 'improdutivo',
-    'improdutivas': 'improdutivo',
-  };
-  
   const faturamentoMapping: Record<string, string> = {
     'nao-pago': 'Não Pago',
     'Não Pago': 'Não Pago',
@@ -159,7 +148,6 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
     if (solicitacao) {
       const mappedSolicitacao = {
         ...solicitacao,
-        solic_status: statusMapping[solicitacao.solic_status] || solicitacao.solic_status,
         solic_faturamento: faturamentoMapping[solicitacao.solic_faturamento] || solicitacao.solic_faturamento,
       };
       setFormData(mappedSolicitacao);
@@ -203,10 +191,15 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
       if (formData.solic_bairro) updatePayload.bairro = formData.solic_bairro;
       if (formData.solic_cidade) updatePayload.cidade = formData.solic_cidade;
       if (formData.solic_uf) updatePayload.uf = formData.solic_uf;
-      if (formData.solic_data_atividade) updatePayload.dataAtividade = formData.solic_data_atividade;
+      const dataAtividade = formData.solic_data_atividade || null;
+      if (dataAtividade !== (solicitacao?.solic_data_atividade || null)) {
+        updatePayload.dataAtividade = dataAtividade;
+      }
       if (formData.solic_hora_atividade) updatePayload.horaAtividade = formData.solic_hora_atividade;
       if (formData.solic_data_conclusao) updatePayload.dataConclusao = formData.solic_data_conclusao;
-      if (formData.solic_status) updatePayload.status = formData.solic_status;
+      if (getSolicitacaoStatusKey(formData.solic_status) !== getSolicitacaoStatusKey(solicitacao?.solic_status)) {
+        updatePayload.status = formData.solic_status;
+      }
       if (formData.solic_horario_chegada) updatePayload.horarioChegada = formData.solic_horario_chegada;
       if (formData.solic_horario_liberacao) updatePayload.horarioLiberacao = formData.solic_horario_liberacao;
       if (formData.solic_horario_termino) updatePayload.horarioTermino = formData.solic_horario_termino;
@@ -237,6 +230,7 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
       }
       
       await updateMutation.mutateAsync(updatePayload);
+      void utils.solicitacoes.invalidate();
       toast.success('Solicitação atualizada com sucesso!');
       setIsEditMode(false);
     } catch (error) {
@@ -329,8 +323,19 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
     }
   };
 
-  const statusOptions = ['Pendente', 'Agendado', 'Concluído', 'Improdutivo'];
+  const statusKey = formData.solic_status ? getSolicitacaoStatusKey(formData.solic_status) : '';
+  const statusOptions = new Set<string>([
+    ...solicitacaoStatusDefaults,
+    ...observedStatuses.filter(status => status !== solicitacaoOverdueStatus && status !== 'desconhecido'),
+  ]);
+  if (solicitacao?.solic_status) statusOptions.add(getSolicitacaoStatusKey(solicitacao.solic_status));
+  const atrasada = statusKey !== solicitacaoOverdueStatus &&
+    isSolicitacaoAtrasada(formData.solic_status, formData.solic_data_atividade);
   const faturamentoOptions = ['Pago', 'Não Pago'];
+
+  if (isLoadingSolicitacao) {
+    return <p className="p-6 text-center text-muted-foreground">Carregando solicitação…</p>;
+  }
 
   if (!solicitacao) {
     return (
@@ -541,7 +546,7 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
                 {isEditMode ? (
                   <Input 
                     type="date"
-                    value={formData.solic_data_atividade || ''} 
+                    value={formData.solic_data_atividade?.slice(0, 10) || ''}
                     onChange={(e) => handleFieldChange('solic_data_atividade', e.target.value)}
                     className="mt-1"
                   />
@@ -679,20 +684,23 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
 
               {/* Status */}
               <div className="mb-4 border-t pt-4">
-                <label className="text-sm font-semibold text-muted-foreground">Status</label>
+                <div className="flex items-center gap-2">
+                  <label className="text-sm font-semibold text-muted-foreground">Status</label>
+                  {atrasada && <Badge variant="destructive">Atrasado</Badge>}
+                </div>
                 {isEditMode ? (
-                  <Select value={formData.solic_status || 'pendentes'} onValueChange={(value) => handleFieldChange('solic_status', value)}>
-                    <SelectTrigger className="mt-1">
-                      <SelectValue />
+                  <Select value={statusKey} onValueChange={value => handleFieldChange('solic_status', getSolicitacaoStatusLabel(value))}>
+                    <SelectTrigger className="mt-1" aria-label="Status">
+                      <SelectValue placeholder="Selecionar status" />
                     </SelectTrigger>
                     <SelectContent>
-                      {statusOptions.map(status => (
-                        <SelectItem key={status} value={status}>{status}</SelectItem>
+                      {[...statusOptions].map(status => (
+                        <SelectItem key={status} value={status}>{getSolicitacaoStatusLabel(status)}</SelectItem>
                       ))}
                     </SelectContent>
                   </Select>
                 ) : (
-                  <p className="text-foreground mt-1">{formData.solic_status || '-'}</p>
+                  <p className="text-foreground mt-1">{statusKey ? getSolicitacaoStatusLabel(statusKey) : '-'}</p>
                 )}
               </div>
 

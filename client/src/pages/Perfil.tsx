@@ -142,7 +142,7 @@ export default function Perfil() {
 
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center min-h-screen">
+      <div className="flex min-h-full items-center justify-center">
         <div className="text-center">
           <Loader2 className="w-8 h-8 animate-spin text-blue-600 mx-auto" />
           <p className="text-gray-600 mt-4">Carregando perfil...</p>
@@ -152,8 +152,8 @@ export default function Perfil() {
   }
 
   return (
-    <div className="min-h-screen bg-background">
-      <div className="w-full px-3 sm:px-4 md:px-6 py-4 md:py-6">
+    <div className="flex min-h-full flex-col bg-background">
+      <div className="mx-auto w-full max-w-4xl px-3 py-4 sm:px-4 md:my-auto md:px-6 md:py-8">
         {/* Header */}
         <div className="space-y-2 mb-6">
           <div className="flex items-center gap-2">
@@ -166,7 +166,7 @@ export default function Perfil() {
         </div>
 
         {/* Profile Card */}
-        <Card className="max-w-2xl bg-white border-gray-200">
+        <Card className="bg-white border-gray-200">
           <div className="p-6 space-y-6">
             {/* Name Field */}
             <div className="space-y-2">

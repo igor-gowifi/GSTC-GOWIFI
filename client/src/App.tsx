@@ -232,8 +232,9 @@ export default function App() {
         break;
       case 'perfil':
         setLocation('/perfil');
+        break;
       case 'unifi':
-  setLocation('/unifi');
+        setLocation('/unifi');
         break;
       default:
         setLocation('/');

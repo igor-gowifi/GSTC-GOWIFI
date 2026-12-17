@@ -50,13 +50,12 @@ describe("Filtros por responsável", () => {
       solic_atribuido_a: assigneeId,
       solic_agendamento_responsavel_id: creatorId,
     };
-    const firstPage = Promise.resolve({ data: [row], error: null });
     const query = {
       select: vi.fn().mockReturnThis(),
       eq: vi.fn().mockReturnThis(),
       order: vi.fn().mockReturnThis(),
-      then: firstPage.then.bind(firstPage),
       range: vi.fn()
+        .mockResolvedValueOnce({ data: [row], error: null })
         .mockResolvedValueOnce({ data: [{ ...row, id: 490 }], error: null })
         .mockResolvedValueOnce({ data: [], error: null }),
     };
@@ -72,6 +71,6 @@ describe("Filtros por responsável", () => {
       ...("assigneeId" in input ? [["solic_atribuido_a", assigneeId]] : []),
       ...("schedulerId" in input ? [["solic_agendamento_responsavel_id", creatorId]] : []),
     ]);
-    expect(query.range.mock.calls).toEqual([[1, 1000], [2, 1001]]);
+    expect(query.range.mock.calls).toEqual([[0, 999], [1, 1000], [2, 1001]]);
   });
 });

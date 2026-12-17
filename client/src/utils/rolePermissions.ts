@@ -10,6 +10,7 @@ export const rolePermissions: Record<UserRole, string[]> = {
     'dashboard',
     'solicitacoes',
     'nova-solicitacao',
+    'consulta',
     'perfil',
     'unifi',
   ],

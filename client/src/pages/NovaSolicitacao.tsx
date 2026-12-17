@@ -14,11 +14,11 @@ import { aplicarMascaraCEP } from '@/utils/masks';
 import { TechnicianSearchModal } from '@/components/TechnicianSearchModal';
 import { SolicitacaoAssigneeSelect, useAssignmentAvailability } from '@/components/SolicitacaoAssigneeSelect';
 import { useSolicitacaoOptions } from '@/hooks/useSolicitacaoOptions';
+import { TRPCClientError } from '@trpc/client';
 
 
 export default function NovaSolicitacao() {
   const { user } = useAuth();
-  const assignmentAvailability = useAssignmentAvailability(!!user);
   const canEditScheduling = Boolean(user && user.role !== 'analista');
   const schedulingAvailability = useAssignmentAvailability(canEditScheduling, 'agendamento');
   const [, setLocation] = useLocation();
@@ -51,7 +51,6 @@ export default function NovaSolicitacao() {
   const [buscandoCEP, setBuscandoCEP] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [errosValidacao, setErrosValidacao] = useState<string[]>([]);
-  const [assigneeId, setAssigneeId] = useState<string | null>(null);
   const [schedulerId, setSchedulerId] = useState<string | null>(null);
 
   // 3. Estados do Modal e Técnico Selecionado
@@ -62,6 +61,7 @@ export default function NovaSolicitacao() {
 
   // Queries e Mutations
   const createMutation = trpc.solicitacoes.create.useMutation();
+  const utils = trpc.useUtils();
 
   // Busca técnicos com base nas coordenadas calculadas (executa apenas quando coordsBusca existir)
   const { data: tecnicosData, isLoading: isLoadingTecnicos } = trpc.tecnicos.buscarProximos?.useQuery(
@@ -190,10 +190,10 @@ export default function NovaSolicitacao() {
         cidade: formData.cidade,
         uf: formData.uf,
         tecnicoId: tecnicoSelecionado?.id || null,
-        assigneeId,
         schedulerId: canEditScheduling ? schedulerId : undefined,
       });
 
+      void utils.solicitacoes.invalidate();
       toast.success('Solicitação criada com sucesso!');
       
       setTimeout(() => setLocation('/solicitacoes'), 500);
@@ -217,11 +217,11 @@ export default function NovaSolicitacao() {
         uf: '',
       });
       setTecnicoSelecionado(null);
-      setAssigneeId(null);
       setErrosValidacao([]);
     } catch (error) {
       console.error('Erro ao salvar solicitação:', error);
-      toast.error('Erro ao salvar solicitação');
+      toast.error(error instanceof TRPCClientError && error.data?.code === 'PRECONDITION_FAILED'
+        ? error.message : 'Erro ao salvar solicitação');
     } finally {
       setSalvando(false);
     }
@@ -325,12 +325,8 @@ export default function NovaSolicitacao() {
               </div>
 
               <div className="text-sm">
-                <SolicitacaoAssigneeSelect
-                  availability={assignmentAvailability}
-                  value={assigneeId}
-                  onChange={setAssigneeId}
-                  disabled={salvando}
-                />
+                <p className="text-muted-foreground">Responsável pela OS</p>
+                <p className="mt-1 font-medium break-words">{user?.name || user?.email || '—'}</p>
               </div>
 
               {canEditScheduling && (

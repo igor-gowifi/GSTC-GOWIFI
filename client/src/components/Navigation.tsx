@@ -38,7 +38,7 @@ export default function Navigation({
     { id: 'tecnicos', label: 'Técnicos', icon: Users, roles: ['adminmaster', 'admin'] },
     { id: 'solicitacoes', label: 'Solicitações', icon: List, roles: ['adminmaster', 'admin', 'analista'] },
     { id: 'nova-solicitacao', label: 'Nova Solicitação', icon: Plus, roles: ['adminmaster', 'admin', 'analista'] },
-    { id: 'consulta', label: 'Consulta', icon: Search, roles: ['adminmaster', 'admin'] },
+    { id: 'consulta', label: 'Consulta', icon: Search, roles: ['adminmaster', 'admin', 'analista'] },
     { id: 'unifi', label: 'Provisionamento UniFi', icon: Wifi, roles: ['adminmaster', 'admin', 'analista'] }, // <--- Novo item adicionado
     { id: 'console', label: 'Console', icon: Terminal, roles: ['adminmaster'] },
     { id: 'historico-equipamentos', label: 'Histórico de Equipamentos', icon: Package, roles: ['adminmaster', 'admin'] },
@@ -110,12 +110,17 @@ export default function Navigation({
       } fixed md:relative left-0 top-0 h-screen w-64 bg-sidebar border-r border-sidebar-border flex flex-col z-40 md:z-auto`}>
         
         {/* Logo */}
-        <div className="flex items-center justify-center p-3 border-b border-sidebar-border h-20 w-full">
+        <div className="flex items-center justify-center gap-2 p-3 border-b border-sidebar-border h-20 w-full">
           <img 
             src="/GOWifi_Final-02.png" 
             alt="GoWiFi Logo" 
-            className="h-14 max-w-[85%] object-contain" 
+            className="h-14 min-w-0 max-w-[85%] object-contain"
           />
+          {import.meta.env.DEV && (
+            <Badge variant="outline" className="border-amber-300 bg-amber-50 font-semibold text-amber-900 dark:border-amber-700 dark:bg-amber-950 dark:text-amber-200">
+              DEV
+            </Badge>
+          )}
         </div>
 
         {/* Navigation Items */}

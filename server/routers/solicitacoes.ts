@@ -1,4 +1,3 @@
-import { canFilterByAssignee, canFilterByScheduler } from '../../shared/solicitacaoFilters';
 import { router, protectedProcedure, publicProcedure } from '../_core/trpc';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import { TRPCError } from '@trpc/server';
@@ -6,9 +5,11 @@ import { z } from "zod";
 import { logAuditEvent } from "../auditHelper";
 import { buildFullAddress } from "../geocodingHelper";
 import { geocodeAddressWithRetry } from "../geocodingWithRetry";
-import { getWeekRange, isDateInWeekRange } from "../weekHelper";
-import { getDateFieldFromSortBy, isDateInDay, isDateInMonth, isDateInYear } from "../filterHelper";
-import { applyCoordinatedFilters, getFilterSummary } from "../filterCoordinator";
+import { getFilterSummary } from "../filterCoordinator";
+import {
+  assertSolicitacaoFilterAccess, getSolicitacaoEmpresaParceira, listSolicitacoesByFilters,
+  listSolicitacaoStatuses, solicitacaoFilterInput,
+} from "../solicitacaoQueries";
 import { createSupabaseServerClient, getSupabaseUserName } from "../supabaseUsers";
 
 const assigneeInput = z.union([z.literal('me'), z.uuid()]).nullable();
@@ -278,7 +279,6 @@ export const solicitacoesRouter = router({
         status: z.string().optional(),
         observacoes: z.string().optional(),
         tecnicoId: z.string().nullable().optional(),
-        assigneeId: assigneeInput.optional(),
         schedulerId: schedulerInput.optional(),
       })
     )
@@ -287,7 +287,7 @@ export const solicitacoesRouter = router({
 
       try {
         const supabase = createSupabaseServerClient();
-        const assignment = await resolveAssignee(supabase, input.assigneeId ?? null, ctx.user.openId);
+        const creatorName = ctx.user.name || ctx.user.email;
         const scheduling = input.schedulerId ? await resolveScheduler(supabase, input.schedulerId) : {};
         console.log('[tRPC] solicitacoes.create called with:', { nomeAtividade: input.nomeAtividade, cidade: input.cidade, usuario: ctx.user?.email });
         console.log('[tRPC] Address fields:', { rua: input.rua, numero: input.numero, cidade: input.cidade, uf: input.uf });
@@ -391,21 +391,14 @@ export const solicitacoesRouter = router({
           solic_tecnico_cpf: tecnicoCpf,
           solic_empresa_parceira: empresaParceira,
         };
-        let result = await supabase.from('solicitacoes').insert([{
+        const { data, error } = await supabase.from('solicitacoes').insert([{
           ...row,
-          solic_criado_por_nome: ctx.user.name || ctx.user.email,
-          ...assignment,
+          solic_criado_por_nome: creatorName,
+          solic_atribuido_a: ctx.user.openId,
+          solic_atribuido_a_nome: creatorName,
         }]).select();
 
-        if (result.error && isMissingColumn(result.error, responsibilityColumns)) {
-          if (input.assigneeId) {
-            throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
-          }
-          // An unknown column rejects the whole insert, so retrying with the old schema is safe.
-          result = await supabase.from('solicitacoes').insert([row]).select();
-        }
-        const { data, error } = result;
-        if (error && isMissingColumn(error, schedulingColumns)) {
+        if (error && isMissingColumn(error, [...responsibilityColumns, ...schedulingColumns])) {
           throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
         }
 
@@ -422,7 +415,9 @@ export const solicitacoesRouter = router({
         // Integração Automática com Freshdesk
         if (input.freshdeskTicket && osId) {
           const freshdeskTicketId = input.freshdeskTicket.replace('#', '').trim();
-          const FRESHDESK_DOMAIN = process.env.FRESHDESK_DOMAIN || 'gowifiassist.freshdesk.com';
+          const FRESHDESK_DOMAIN = (process.env.FRESHDESK_DOMAIN || 'gowifiassist.freshdesk.com')
+           .trim()
+           .replace(/\/+$/, '');
           const FRESHDESK_API_KEY = process.env.FRESHDESK_API_KEY;
 
           if (FRESHDESK_API_KEY) {
@@ -435,7 +430,7 @@ export const solicitacoesRouter = router({
               console.log(`[Freshdesk Integration] Atualizando ticket #${freshdeskTicketId}...`);
 
               // 1️⃣ Atualiza status (9001), tipo de atendimento (Campo) e ID da OS no ticket
-              const updateTicketRes = await fetch(`https://${FRESHDESK_DOMAIN}/api/v2/tickets/${freshdeskTicketId}`, {
+              const updateTicketRes = await fetch(`${FRESHDESK_DOMAIN}/api/v2/tickets/${freshdeskTicketId}`, {
                 method: 'PUT',
                 headers: {
                   'Content-Type': 'application/json',
@@ -462,7 +457,7 @@ export const solicitacoesRouter = router({
                 <p><b>Endereço:</b> ${enderecoExibicao}</p>
               `.trim();
 
-              const createNoteRes = await fetch(`https://${FRESHDESK_DOMAIN}/api/v2/tickets/${freshdeskTicketId}/notes`, {
+              const createNoteRes = await fetch(`${FRESHDESK_DOMAIN}/api/v2/tickets/${freshdeskTicketId}/notes`, {
                 method: 'POST',
                 headers: {
                   'Content-Type': 'application/json',
@@ -535,7 +530,7 @@ export const solicitacoesRouter = router({
         solic_tecnico_cpf: sol.tecnicos?.tec_cpf || '',
         solic_tecnico_telefone: sol.tecnicos?.tec_telefone || '',
         solic_tecnico_empresa: sol.tecnicos?.tec_empresa_parceira || sol.solic_empresa_parceira || '',
-        solic_empresa_parceira: sol.solic_empresa_parceira || sol.tecnicos?.tec_empresa_parceira || '',
+        solic_empresa_parceira: getSolicitacaoEmpresaParceira(sol),
       }));
       console.log('[tRPC] solicitacoes.list returned:', transformedData?.length || 0, 'solicitacoes');
       return transformedData || [];
@@ -545,184 +540,18 @@ export const solicitacoesRouter = router({
     }
   }),
 
+  statusOptions: protectedProcedure.query(() => listSolicitacaoStatuses(createSupabaseServerClient())),
+
   filter: protectedProcedure
-    .input(
-      z.object({
-        searchTerm: z.string().optional(),
-        assigneeId: z.uuid().optional(),
-        schedulerId: z.uuid().optional(),
-        status: z.string().optional(),
-        projeto: z.string().optional(),
-        servico: z.string().optional(),
-        dia: z.enum(['hoje', 'ontem', 'amanha']).optional().or(z.literal('')),
-        semana: z.enum(['esta-semana', 'semana-passada', 'semana-que-vem', '1a-semana', '2a-semana', '3a-semana', '4a-semana']).optional().or(z.literal('')),
-        sortBy: z.string().optional(),
-        mes: z.string().optional(),
-        ano: z.string().optional(),
-        empresaParceira: z.string().optional(),
-        dataAtividadeStart: z.string().optional(),
-        dataAtividadeEnd: z.string().optional(),
-        dataCriacaoStart: z.string().optional(),
-        dataCriacaoEnd: z.string().optional(),
-        dataConclusaoStart: z.string().optional(),
-        dataConclusaoEnd: z.string().optional(),
-      })
-    )
+    .input(solicitacaoFilterInput)
     .query(async ({ input, ctx }) => {
-      if ((input.assigneeId && !canFilterByAssignee(ctx.user.role)) ||
-          (input.schedulerId && !canFilterByScheduler(ctx.user.role))) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'Este filtro não está disponível para o seu perfil.' });
-      }
+      assertSolicitacaoFilterAccess(input, ctx.user.role);
 
       try {
         console.log('[tRPC] solicitacoes.filter called with:', input);
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
-        let query = supabase.from('solicitacoes').select('*');
-        
-        // Filter out inactive solicitacoes
-        query = query.eq('solic_ativo', true);
-
-        if (input.assigneeId) {
-          query = query.eq('solic_atribuido_a', input.assigneeId);
-        }
-
-        if (input.schedulerId) {
-          query = query.eq('solic_agendamento_responsavel_id', input.schedulerId);
-        }
-
-        // Apply filters
-        if (input.status) {
-          query = query.ilike('solic_status', input.status);
-        }
-
-        if (input.projeto) {
-          query = query.ilike('solic_projeto', input.projeto);
-        }
-
-        if (input.empresaParceira) {
-          const { data: tecnicos, error: tecError } = await supabase
-            .from('tecnicos')
-            .select('id')
-            .eq('tec_empresa_parceira', input.empresaParceira)
-            .eq('tec_ativo', true);
-          
-          if (tecError) {
-            console.error('Error fetching technicians by empresa parceira:', tecError);
-          } else if (tecnicos && tecnicos.length > 0) {
-            const tecnicoIds = tecnicos.map(t => t.id);
-            query = query.in('solic_tecnico_id', tecnicoIds);
-          } else {
-            query = query.eq('id', -1);
-          }
-        }
-
-        if (input.dataAtividadeStart) {
-          query = query.gte('solic_data_atividade', input.dataAtividadeStart);
-        }
-
-        if (input.dataAtividadeEnd) {
-          query = query.lte('solic_data_atividade', input.dataAtividadeEnd);
-        }
-
-        if (input.dataCriacaoStart) {
-          query = query.gte('solic_data_criacao', input.dataCriacaoStart);
-        }
-
-        if (input.dataCriacaoEnd) {
-          query = query.lte('solic_data_criacao', input.dataCriacaoEnd);
-        }
-
-        if (input.dataConclusaoStart) {
-          query = query.gte('solic_data_conclusao', input.dataConclusaoStart);
-        }
-
-        if (input.servico) {
-          query = query.ilike('solic_servico', input.servico);
-        }
-
-        if (input.dataConclusaoEnd) {
-          query = query.lte('solic_data_conclusao', input.dataConclusaoEnd);
-        }
-
-        // Apply sorting based on sortBy parameter
-        let sortField = 'solic_data_criacao';
-        let ascending = false;
-        
-        if (input.sortBy === 'data-criacao-desc') {
-          sortField = 'solic_data_criacao';
-          ascending = false;
-        } else if (input.sortBy === 'data-criacao-asc') {
-          sortField = 'solic_data_criacao';
-          ascending = true;
-        } else if (input.sortBy === 'data-atividade-desc') {
-          sortField = 'solic_data_atividade';
-          ascending = false;
-        } else if (input.sortBy === 'data-atividade-asc') {
-          sortField = 'solic_data_atividade';
-          ascending = true;
-        } else if (input.sortBy === 'data-conclusao-desc') {
-          sortField = 'solic_data_conclusao';
-          ascending = false;
-        } else if (input.sortBy === 'data-conclusao-asc') {
-          sortField = 'solic_data_conclusao';
-          ascending = true;
-        } else if (input.sortBy === 'status-desc') {
-          sortField = 'solic_status';
-          ascending = false;
-        } else if (input.sortBy === 'status-asc') {
-          sortField = 'solic_status';
-          ascending = true;
-        } else if (input.sortBy === 'projeto-desc') {
-          sortField = 'solic_projeto';
-          ascending = false;
-        } else if (input.sortBy === 'projeto-asc') {
-          sortField = 'solic_projeto';
-          ascending = true;
-        } else if (input.sortBy === 'operadora-desc') {
-          sortField = 'solic_operadora';
-          ascending = false;
-        } else if (input.sortBy === 'operadora-asc') {
-          sortField = 'solic_operadora';
-          ascending = true;
-        } else if (input.sortBy === 'ticket-desc') {
-          sortField = 'solic_ticket_freshdesk';
-          ascending = false;
-        } else if (input.sortBy === 'ticket-asc') {
-          sortField = 'solic_ticket_freshdesk';
-          ascending = true;
-        }
-
-        query = query.order(sortField, { ascending }).order('id', { ascending });
-        const { data, error } = await query;
-
-        if (error) {
-          console.error('Error filtering solicitacoes:', error);
-          throw new Error(error.message);
-        }
-
-        let filtered = data || [];
-        if ((input.assigneeId || input.schedulerId) && filtered.length > 0) {
-          // Supabase pode limitar o número de registros por resposta.
-          let offset = filtered.length;
-          while (true) {
-            const { data: page, error: pageError } = await query.range(offset, offset + 999);
-            if (pageError) throw new Error(pageError.message);
-            if (!page?.length) break;
-            filtered.push(...page);
-            offset += page.length;
-          }
-        }
-        
+        const supabase = createSupabaseServerClient();
+        const filtered = await listSolicitacoesByFilters(supabase, input);
         const filterSummary = getFilterSummary(input);
-        console.log(`[tRPC] solicitacoes.filter called with: ${filterSummary}, sortBy: ${input.sortBy || 'default'}`);
-        
-        filtered = applyCoordinatedFilters(filtered, input);
-        
         console.log(`[tRPC] solicitacoes.filter returned: ${filtered.length} solicitacoes (${filterSummary})`);
         return filtered.map(withResponsibility);
       } catch (error) {
