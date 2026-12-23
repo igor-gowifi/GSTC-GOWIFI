@@ -8,6 +8,7 @@ import { usuariosRouter } from "./usuarios";
 import { equipamentosRouter } from "./equipamentos";
 import { profileRouter } from "./profile";
 import { consoleRouter } from "./console";
+import { unifiRouter } from './unifi';
 
 export const appRouter = router({
   system: systemRouter,
@@ -19,6 +20,7 @@ export const appRouter = router({
   equipamentos: equipamentosRouter,
   profile: profileRouter,
   console: consoleRouter,
+  unifi: unifiRouter,
 });
 
 export type AppRouter = typeof appRouter;

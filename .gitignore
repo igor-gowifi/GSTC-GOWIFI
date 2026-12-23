@@ -111,3 +111,6 @@ npm-letsencrypt
 npm-data/
 npm-letsencrypt/
 database/*.db*
+
+#Tela
+cliet/index.html

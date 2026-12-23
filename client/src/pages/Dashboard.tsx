@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useLocation } from 'wouter';
 import { Badge } from '@/components/ui/badge';
 import { Loader2 } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
@@ -12,6 +13,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
   
 export default function Dashboard() {
+  const [, setLocation] = useLocation();
   const { filters, updateFilter, clearFilters, getActiveFilterCount, getActiveFilters } = useFilters();
   const [sortBy, setSortBy] = useState<'data-criacao' | 'data-atividade'>('data-criacao');
 
