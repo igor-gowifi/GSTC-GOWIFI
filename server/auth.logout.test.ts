@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { appRouter } from "./routers";
 import { COOKIE_NAME } from "../shared/const";
 import type { TrpcContext } from "./_core/context";
@@ -41,6 +41,8 @@ function createAuthContext(): { ctx: TrpcContext; clearedCookies: CookieCall[] }
   return { ctx, clearedCookies };
 }
 
+vi.mock("./authClient", () => ({ authRequest: vi.fn(), sessionToken: vi.fn() }));
+
 describe("auth.logout", () => {
   it("clears the session cookie and reports success", async () => {
     const { ctx, clearedCookies } = createAuthContext();
@@ -52,39 +54,18 @@ describe("auth.logout", () => {
     expect(clearedCookies).toHaveLength(1);
     expect(clearedCookies[0]?.name).toBe(COOKIE_NAME);
     expect(clearedCookies[0]?.options).toMatchObject({
-      maxAge: -1,
+
       secure: true,
-      sameSite: "none",
+      sameSite: "lax",
       httpOnly: true,
       path: "/",
     });
   });
 
-  it("extracts user email from token when ctx.user is null", async () => {
-    const clearedCookies: CookieCall[] = [];
-    
-    // Create a context with null user but valid token in header
-    const ctx: TrpcContext = {
-      user: null, // Simulate null user
-      req: {
-        protocol: "https",
-        headers: {
-          // JWT token with email: test@example.com, sub: test-user-id
-          authorization: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJlbWFpbCI6InRlc3RAZXhhbXBsZS5jb20iLCJzdWIiOiJ0ZXN0LXVzZXItaWQiLCJleHAiOjk5OTk5OTk5OTl9.test",
-        },
-      } as TrpcContext["req"],
-      res: {
-        clearCookie: (name: string, options: Record<string, unknown>) => {
-          clearedCookies.push({ name, options });
-        },
-      } as TrpcContext["res"],
-    };
-
-    const caller = appRouter.createCaller(ctx);
-    const result = await caller.auth.logout();
-
-    expect(result).toEqual({ success: true });
-    expect(clearedCookies).toHaveLength(1);
+  it("limpa o cookie mesmo quando a sessão expirou", async () => {
+    const { ctx, clearedCookies } = createAuthContext();
+    ctx.user = null;
+    await appRouter.createCaller(ctx).auth.logout();
     expect(clearedCookies[0]?.name).toBe(COOKIE_NAME);
   });
 });

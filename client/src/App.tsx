@@ -1,12 +1,9 @@
-import { useState, useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useRoute, useLocation } from 'wouter';
-import { supabaseAuth } from '@/services/supabase-auth';
-import { signOutUser } from '@/services/supabase-auth';
-import { User } from '@/types';
+import { signOutUser, watchSession } from '@/services/auth';
 import { DataProvider } from '@/contexts/DataContext';
-import { registrarAuditLog } from '@/utils/auditLog';
 import { trpc } from '@/lib/trpc';
-import LoginSupabase from '@/pages/LoginSupabase';
+import Login from '@/pages/Login';
 import ForgotPassword from '@/pages/ForgotPassword';
 import ResetPassword from '@/pages/ResetPassword';
 import Dashboard from '@/pages/Dashboard';
@@ -23,24 +20,12 @@ import HistoricoEquipamentos from '@/pages/EquipamentosPendentes';
 import Perfil from '@/pages/Perfil';
 import Navigation from '@/components/Navigation';
 import { canAccessPage } from '@/utils/rolePermissions';
-import { useInactivityLogout } from '@/_core/hooks/useInactivityLogout';
 import { ConfiguracaoAP } from '@/pages/unifi/ConfiguracaoAP';
 
 
 export default function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [loginTime, setLoginTime] = useState<number | null>(null);
   const [location, setLocation] = useLocation();
   
-  // Refs to track state
-  const hasInitializedRef = useRef(false);
-  const hasRegisteredLoginRef = useRef(false);
-  const sessionCheckTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  
-  // Enable inactivity logout (30 minutes)
-  useInactivityLogout();
-
   // Route matching
   const [matchDashboard] = useRoute('/');
   const [matchDashboardPath] = useRoute('/dashboard');
@@ -78,131 +63,19 @@ export default function App() {
   const activeSection = getActiveSection();
   const detalheSolicitacaoId = matchDetalheSolicitacao ? params?.id : null;
 
-  // Fetch user from backend to get correct role - only when we have a session
-  const { data: backendUser, isLoading: isLoadingBackendUser, error: backendUserError, refetch: refetchBackendUser } = trpc.auth.me.useQuery(undefined, {
-    retry: 2, // Retry up to 2 times on failure
-    retryDelay: 500, // Wait 500ms between retries
-    enabled: user !== null && user !== undefined, // Only query when we know user is authenticated
-  });
-
-  // Initialize session on app mount - check if user is already logged in
+  const { data: user, isLoading: loading } = trpc.auth.me.useQuery(undefined, { retry: false });
   useEffect(() => {
-    const initializeSession = async () => {
-      console.log('[App] Initializing session...');
-      
-      try {
-        // Check if there's an existing session in Supabase
-        const { data: { session }, error: sessionError } = await supabaseAuth.auth.getSession();
-        
-        if (sessionError) {
-          console.error('[App] Error getting session:', sessionError);
-          setLoading(false);
-          return;
-        }
-
-        if (session?.user) {
-          console.log('[App] Found existing session for:', session.user.email);
-          // Session exists - the trpc.auth.me query will handle getting user data
-          // Just mark that we're checking backend data
-        } else {
-          console.log('[App] No existing session found');
-          setLoading(false);
-        }
-      } catch (error) {
-        console.error('[App] Error during session initialization:', error);
-        setLoading(false);
-      }
-    };
-
-    if (!hasInitializedRef.current) {
-      hasInitializedRef.current = true;
-      initializeSession();
-    }
-  }, []);
-
-  // Listen to Supabase auth state changes (handles login/logout)
-  useEffect(() => {
-    console.log('[App] Setting up auth state listener');
-    
-    const { data: { subscription } } = supabaseAuth.auth.onAuthStateChange((event, session) => {
-      console.log('[App] Auth state changed:', event, 'Session:', session?.user?.email);
-      
-      if (session?.user) {
-        // User is authenticated - backend query will fetch full user data
-        console.log('[App] User authenticated:', session.user.email);
-        // Set a temporary user state to enable the query
-        setUser({
-          uid: session.user.id,
-          email: session.user.email || '',
-          name: session.user.user_metadata?.name || session.user.email || '',
-          role: 'analista', // Temporary - will be updated by backend
-        });
-        // Add small delay to ensure session is fully initialized
-        // This prevents race condition where tRPC tries to fetch token before session is ready
-        setTimeout(() => {
-          console.log('[App] Session ready, triggering auth.me query');
-          // Trigger refetch to ensure we get fresh data
-          refetchBackendUser().catch(err => {
-            console.warn('[App] Initial auth.me refetch failed:', err);
-          });
-        }, 100);
-      } else {
-        // User is not authenticated
-        console.log('[App] User not authenticated');
-        setUser(null);
-        setLoading(false);
-        hasRegisteredLoginRef.current = false;
-      }
-    });
-
-    return () => {
-      subscription?.unsubscribe();
-    };
-  }, []);
-
-  // Update user state when backend user data is available
-  useEffect(() => {
-    if (backendUser) {
-      console.log('[App] Backend user data received:', backendUser.email);
-      setUser(backendUser);
-      
-      // Register login only once per user
-      if (!hasRegisteredLoginRef.current) {
-        hasRegisteredLoginRef.current = true;
-        setLoginTime(Date.now());
-        
-        // TODO: Implementar audit log de forma adequada com tRPC
-        // registrarAuditLog(
-        //   backendUser.email || '',
-        //   backendUser.email || '',
-        //   'USUARIO_LOGADO',
-        //   `Usuario "${backendUser.email}" fez login`,
-        //   'login',
-        //   backendUser.uid,
-        //   undefined,
-        //   { email: backendUser.email, role: backendUser.role }
-        // ).catch((err) => {
-        //   console.error('Erro ao registrar login:', err);
-        // });
-      }
-      
-      setLoading(false);
-    } else if (!isLoadingBackendUser && backendUserError) {
-      // Backend query finished with error - only redirect if we have a Supabase session
-      console.log('[App] Backend query finished with error:', backendUserError);
-      setUser(null);
-      setLoading(false);
-    }
-  }, [backendUser, isLoadingBackendUser, backendUserError, user]);
+    if (user && !matchResetPassword) return watchSession();
+  }, [user?.uid, matchResetPassword]);
 
   // Redirect to login if not authenticated
   useEffect(() => {
-    if (!loading && !user && !isLoadingBackendUser &&
+    if (!loading && !user &&
         location !== '/login' && location !== '/forgot-password' && location !== '/reset-password') {
       console.log('[App] Redirecting to login - user not authenticated');
       setLocation('/login');
     }
-  }, [loading, user, location, setLocation, isLoadingBackendUser]);
+  }, [loading, user, location, setLocation]);
 
   const handleSectionChange = (section: string) => {
     switch (section) {
@@ -241,42 +114,6 @@ export default function App() {
     }
   };
 
-  const handleLogout = async () => {
-    try {
-      if (user?.email) {
-        try {
-          console.log('[Logout] Registering logout event for:', user.email);
-          const response = await fetch('/api/trpc/audit.logoutPublic', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              json: {
-                usuario: user.email,
-                usuarioNome: user.name,
-                idDocumento: user.uid,
-              },
-            }),
-          });
-          if (response.ok) {
-            console.log('[Logout] Logout event registered successfully');
-          } else {
-            console.warn('[Logout] Failed to register logout:', response.statusText);
-          }
-        } catch (err) {
-          console.error('[Logout] Failed to log logout:', err);
-        }
-      }
-      
-      await signOutUser();
-      setUser(null);
-      setLoginTime(null);
-      hasRegisteredLoginRef.current = false;
-      setLocation('/login');
-    } catch (err) {
-      console.error('Erro ao fazer logout:', err);
-    }
-  };
-
   // Show loading while checking authentication
   if (loading) {
     return (
@@ -291,7 +128,7 @@ export default function App() {
 
   // Show login page if not authenticated
   if (matchLogin) {
-    return <LoginSupabase />;
+    return <Login />;
   }
 
   if (matchForgotPassword) {
@@ -327,7 +164,7 @@ export default function App() {
           userEmail={user.email}
           userName={user.name}
           userRole={user.role}
-          onLogout={handleLogout}
+          onLogout={() => signOutUser()}
         />
         
         <div className="flex-1 flex flex-col overflow-hidden">

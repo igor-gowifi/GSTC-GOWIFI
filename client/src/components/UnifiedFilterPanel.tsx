@@ -127,7 +127,7 @@ export function UnifiedFilterPanel({
   }, [allSolicitacoes]);
 
   const servicos = useMemo(() => {
-    const observedServices = allSolicitacoes.map(row => row.solic_servico).filter(Boolean);
+    const observedServices = allSolicitacoes.map(row => row.solic_servico).filter((service): service is string => Boolean(service));
     return [...new Set<string>([...SERVICOS, ...observedServices])];
   }, [allSolicitacoes]);
 

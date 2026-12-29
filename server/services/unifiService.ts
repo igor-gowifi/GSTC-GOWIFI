@@ -1,6 +1,6 @@
 import axios, { AxiosInstance } from 'axios';
 import https from 'https';
-import type { UnifiSiteProfile, UnifiSsidRule } from '../../drizzle/schema';
+import type { UnifiSiteProfile, UnifiSsidRule } from '../routers/unifi';
 
 const UNIFI_BASE_URL = (process.env.UNIFI_BASE_URL || 'https://uos.gowifi.com.br:8443').replace(/\/$/, '');
 const UNIFI_API_KEY = process.env.UNIFI_API_KEY || '';

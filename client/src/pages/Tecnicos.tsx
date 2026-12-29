@@ -77,7 +77,7 @@ export default function Tecnicos() {
     }
   }, []);
 
-  // Load técnicos from Supabase
+  // Load técnicos from the data service
   const { data: tecnicos = [], isLoading, refetch } = trpc.tecnicos.list.useQuery();
   const createMutation = trpc.tecnicos.create.useMutation();
   const updateMutation = trpc.tecnicos.update.useMutation();

@@ -1,6 +1,6 @@
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { useLocation } from 'wouter';
-import { updatePasswordWithToken, getSession } from '@/services/supabase-auth';
+import { updatePasswordWithToken } from '@/services/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -11,26 +11,7 @@ export default function ResetPassword() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
-  const [validating, setValidating] = useState(true);
   const [, setLocation] = useLocation();
-
-  // Validate that user has a valid reset token
-  useEffect(() => {
-    const validateToken = async () => {
-      try {
-        const { data: session } = await getSession();
-        if (!session) {
-          setError('Link de reset inválido ou expirado. Solicite um novo.');
-        }
-        setValidating(false);
-      } catch (err) {
-        setError('Erro ao validar link de reset');
-        setValidating(false);
-      }
-    };
-
-    validateToken();
-  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -42,21 +23,15 @@ export default function ResetPassword() {
       return;
     }
 
-    if (newPassword.length < 6) {
-      setError('A senha deve ter pelo menos 6 caracteres');
+    if (newPassword.length < 8) {
+      setError('A senha deve ter pelo menos 8 caracteres');
       return;
     }
 
     setLoading(true);
 
     try {
-      const { data, error: updateError } = await updatePasswordWithToken(newPassword);
-
-      if (updateError) {
-        setError(updateError.message || 'Erro ao resetar senha');
-        return;
-      }
-
+      await updatePasswordWithToken(newPassword);
       setSuccess(true);
     } catch (err: any) {
       setError(err.message || 'Erro ao resetar senha');
@@ -64,21 +39,6 @@ export default function ResetPassword() {
       setLoading(false);
     }
   };
-
-  if (validating) {
-    return (
-      <div className="min-h-screen bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center p-4">
-        <Card className="w-full max-w-md">
-          <CardContent className="pt-6">
-            <div className="text-center">
-              <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto mb-4"></div>
-              <p>Validando link de reset...</p>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
 
   if (success) {
     return (
@@ -130,7 +90,7 @@ export default function ResetPassword() {
               <Input
                 id="newPassword"
                 type="password"
-                placeholder="Mínimo 6 caracteres"
+                placeholder="Mínimo 8 caracteres"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
                 required

@@ -1,47 +1,17 @@
 import { useState } from 'react';
-import { useLocation } from 'wouter';
-import { useEffect } from 'react';
-import { signIn } from '@/services/supabase-auth';
+import { signIn } from '@/services/auth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { useAuth } from '@/_core/hooks/useAuth';
 
-export default function LoginSupabase() {
+export default function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [, setLocation] = useLocation();
-  const { user } = useAuth();
-  const [hasLoggedAudit, setHasLoggedAudit] = useState(false);
-
-  // Log login event when user is authenticated
-  useEffect(() => {
-    if (user && !hasLoggedAudit) {
-      // Use public endpoint to log login
-      fetch('/api/trpc/audit.loginPublic', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          json: {
-            usuario: user.email,
-            usuarioNome: user.name,
-            idDocumento: user.uid,
-          },
-        }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            console.log('[Login] Login event registered successfully');
-          } else {
-            console.warn('[Login] Failed to register login:', res.statusText);
-          }
-        })
-        .catch((err) => console.error('[Login] Failed to log login:', err));
-      setHasLoggedAudit(true);
-    }
-  }, [user, hasLoggedAudit]);
+  const [mustChange, setMustChange] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -49,20 +19,16 @@ export default function LoginSupabase() {
     setLoading(true);
 
     try {
-      const { data, error: signInError } = await signIn(email, password);
-
-      if (signInError) {
-        setError(signInError.message || 'Erro ao fazer login');
+      if (mustChange && newPassword !== confirm) {
+        setError('As senhas não coincidem.');
         return;
       }
-
-      if (data?.user) {
-        // Wait a bit for the session to be fully established
-        // Then redirect to dashboard
-        setTimeout(() => {
-          setLocation('/');
-        }, 500);
+      const result = await signIn(email, password, mustChange ? newPassword : undefined);
+      if (result.mustChange) {
+        setMustChange(true);
+        return;
       }
+      window.location.replace('/');
     } catch (err: any) {
       setError(err.message || 'Erro ao fazer login');
     } finally {
@@ -89,6 +55,7 @@ export default function LoginSupabase() {
                 placeholder="seu@email.com"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                readOnly={mustChange}
                 required
                 disabled={loading}
               />
@@ -103,13 +70,25 @@ export default function LoginSupabase() {
                 placeholder="Sua senha"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                readOnly={mustChange}
                 required
                 disabled={loading}
               />
             </div>
             {error && <div className="text-sm text-red-600">{error}</div>}
+            {mustChange && (
+              <>
+                <p className="text-sm">Defina uma nova senha para acessar o DEV.</p>
+                <label htmlFor="newPassword">Nova senha</label>
+                <Input id="newPassword" type="password" autoComplete="new-password" required minLength={8}
+                  value={newPassword} onChange={event => setNewPassword(event.target.value)} />
+                <label htmlFor="confirm">Confirmar nova senha</label>
+                <Input id="confirm" type="password" autoComplete="new-password" required minLength={8}
+                  value={confirm} onChange={event => setConfirm(event.target.value)} />
+              </>
+            )}
             <Button type="submit" className="w-full" disabled={loading}>
-              {loading ? 'Entrando...' : 'Entrar'}
+              {loading ? 'Entrando...' : mustChange ? 'Alterar senha e entrar' : 'Entrar'}
             </Button>
             <a href="/forgot-password" className="text-sm text-blue-600 hover:underline block text-center">
               Esqueci minha senha

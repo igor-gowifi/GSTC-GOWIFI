@@ -8,7 +8,6 @@ import superjson from "superjson";
 import App from "./App";
 import { getLoginUrl } from "./const";
 import "./index.css";
-import { supabaseAuth } from "./services/supabase-auth";
 import { ThemeProvider } from "./contexts/ThemeContext";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { Toaster } from "./components/ui/sonner";
@@ -55,26 +54,6 @@ const trpcClient = trpc.createClient({
     httpBatchLink({
       url: `${window.location.origin}/api/trpc`,
       transformer: superjson,
-      async fetch(input, init) {
-        const headers = new Headers((init?.headers as HeadersInit) || {});
-        
-        try {
-          const { data } = await supabaseAuth.auth.getSession();
-          const session = data?.session;
-          
-          if (session?.access_token) {
-            headers.set('Authorization', `Bearer ${session.access_token}`);
-          }
-        } catch (error) {
-          console.error('[tRPC] Error getting session:', error);
-        }
-        
-        return globalThis.fetch(input, {
-          ...(init ?? {}),
-          credentials: "include",
-          headers,
-        });
-      },
     }),
   ],
 });
@@ -103,18 +82,4 @@ const renderApp = () => {
   );
 };
 
-console.log('[Main] Initializing app...');
-
-let hasInitialRender = false;
-supabaseAuth.auth.onAuthStateChange((event, session) => {
-  console.log('[Supabase] Auth state changed:', event);
-  renderApp();
-  hasInitialRender = true;
-});
-
-setTimeout(() => {
-  if (!hasInitialRender) {
-    console.log('[Main] No auth state change within 1s, rendering anyway');
-    renderApp();
-  }
-}, 1000);
+renderApp();

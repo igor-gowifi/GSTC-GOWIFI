@@ -1,8 +1,8 @@
 import { mysqlTable, int, varchar, text, timestamp, date } from "drizzle-orm/mysql-core";
 import { eq } from "drizzle-orm";
 
-// Users are now managed in Supabase auth (auth.users) with metadata stored in user_metadata
-// No local users table needed - using Supabase as single source of truth
+// Users are now managed in the authentication service
+// No local users table needed - using the authentication service
 
 export type User = {
   id: number;

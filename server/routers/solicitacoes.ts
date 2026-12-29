@@ -1,16 +1,17 @@
+import { callData } from '../dataClient';
+import { getSolicitacaoCalendarDate } from '../../shared/solicitacaoFilters';
 import { router, protectedProcedure, publicProcedure } from '../_core/trpc';
-import type { User as SupabaseUser } from '@supabase/supabase-js';
+import type { Request } from 'express';
 import { TRPCError } from '@trpc/server';
 import { z } from "zod";
 import { logAuditEvent } from "../auditHelper";
 import { buildFullAddress } from "../geocodingHelper";
 import { geocodeAddressWithRetry } from "../geocodingWithRetry";
-import { getFilterSummary } from "../filterCoordinator";
 import {
   assertSolicitacaoFilterAccess, getSolicitacaoEmpresaParceira, listSolicitacoesByFilters,
   listSolicitacaoStatuses, solicitacaoFilterInput,
 } from "../solicitacaoQueries";
-import { createSupabaseServerClient, getSupabaseUserName } from "../supabaseUsers";
+import { authRequest, type Account } from '../authClient';
 
 const assigneeInput = z.union([z.literal('me'), z.uuid()]).nullable();
 const schedulerInput = z.uuid().nullable();
@@ -30,9 +31,9 @@ const responsibilityColumns = [
 const schedulingColumns = ['solic_agendamento_responsavel_id', 'solic_agendamento_responsavel_nome'] as const;
 const assignmentUnavailableMessage = 'A atribuição ficará disponível após a atualização do banco de dados.';
 
-function isMissingColumn(error: { code: string; message: string }, columns: readonly string[]) {
-  return (error.code === '42703' || error.code === 'PGRST204') &&
-    columns.some(column => error.message.includes(column));
+function isMissingColumn(error: unknown, columns: readonly string[]) {
+  if (!(error instanceof Error) || !('code' in error)) return false;
+  return error.code === '42703' && columns.some(column => error.message.includes(column));
 }
 
 type ResponsibilityColumns = {
@@ -56,17 +57,12 @@ function withResponsibility<T extends ResponsibilityColumns>(row: T) {
   };
 }
 
-function canAssignToUser(user: SupabaseUser) {
-  return Boolean(user.email && user.email_confirmed_at && !user.is_anonymous &&
-    (!user.banned_until || Date.parse(user.banned_until) <= Date.now()));
+function isSchedulingUser(user: Account) {
+  return schedulingNames.has(user.email.trim().toLowerCase());
 }
 
-function isSchedulingUser(user: SupabaseUser) {
-  return canAssignToUser(user) && schedulingNames.has(user.email!.trim().toLowerCase());
-}
-
-function getSchedulingName(user: SupabaseUser) {
-  return schedulingNames.get(user.email?.trim().toLowerCase() ?? '') ?? getSupabaseUserName(user);
+function getSchedulingName(user: Account) {
+  return schedulingNames.get(user.email.trim().toLowerCase()) ?? user.name;
 }
 
 function requireSchedulingEditor(role: string) {
@@ -78,45 +74,23 @@ function requireSchedulingEditor(role: string) {
   }
 }
 
-async function getAssignmentUser(
-  supabase: ReturnType<typeof createSupabaseServerClient>,
-  userId: string,
-  eligible: (user: SupabaseUser) => boolean,
-) {
-  const { data, error } = await supabase.auth.admin.getUserById(userId);
-  if (error && error.status !== 404) {
-    throw new TRPCError({
-      code: 'INTERNAL_SERVER_ERROR',
-      message: 'Não foi possível validar o usuário responsável.',
-      cause: error,
-    });
-  }
-  if (!data?.user || !eligible(data.user)) {
-    throw new TRPCError({
-      code: 'BAD_REQUEST',
-      message: 'Este usuário não está disponível para atribuição.',
-    });
-  }
-
-  return data.user;
+async function getAssignmentUser(req: Request, id: string) {
+  const users = await authRequest<Account[]>('directory', req);
+  const user = users.find(account => account.id === id);
+  if (!user) throw new TRPCError({ code: 'BAD_REQUEST', message: 'Este usuário não está disponível para atribuição.' });
+  return user;
 }
 
-async function resolveAssignee(
-  supabase: ReturnType<typeof createSupabaseServerClient>,
-  assignee: z.infer<typeof assigneeInput>,
-  currentUserId: string,
-) {
-  const user = assignee === null ? null : await getAssignmentUser(
-    supabase, assignee === 'me' ? currentUserId : assignee, canAssignToUser
-  );
-  return {
-    solic_atribuido_a: user?.id ?? null,
-    solic_atribuido_a_nome: user ? getSupabaseUserName(user) : null,
-  };
+async function resolveAssignee(req: Request, assignee: z.infer<typeof assigneeInput>, currentUserId: string) {
+  const user = assignee === null ? null : await getAssignmentUser(req, assignee === 'me' ? currentUserId : assignee);
+  return { solic_atribuido_a: user?.id ?? null, solic_atribuido_a_nome: user?.name ?? null };
 }
 
-async function resolveScheduler(supabase: ReturnType<typeof createSupabaseServerClient>, schedulerId: string | null) {
-  const user = schedulerId === null ? null : await getAssignmentUser(supabase, schedulerId, isSchedulingUser);
+async function resolveScheduler(req: Request, schedulerId: string | null) {
+  const user = schedulerId === null ? null : await getAssignmentUser(req, schedulerId);
+  if (user && !isSchedulingUser(user)) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Usuário indisponível para agendamento.' });
+  }
   return {
     solic_agendamento_responsavel_id: user?.id ?? null,
     solic_agendamento_responsavel_nome: user ? getSchedulingName(user) : null,
@@ -124,81 +98,62 @@ async function resolveScheduler(supabase: ReturnType<typeof createSupabaseServer
 }
 
 async function areAssignmentColumnsAvailable(columns: readonly string[]) {
-  const supabase = createSupabaseServerClient();
-  const { error } = await supabase.from('solicitacoes').select(columns.join(',')).limit(0);
-
-  if (error && !isMissingColumn(error, columns)) {
+  try {
+    await callData('checkColumns', [[...columns]]);
+    return true;
+  } catch (error) {
+    if (isMissingColumn(error, columns)) return false;
     throw new TRPCError({
       code: 'INTERNAL_SERVER_ERROR',
       message: 'Não foi possível consultar a disponibilidade da atribuição.',
       cause: error,
     });
   }
-  return !error;
 }
 
-async function listAssignmentUsers(
-  eligible: (user: SupabaseUser) => boolean,
-  getName = getSupabaseUserName,
+// The local auth.users table contains only UUIDs for foreign keys.
+// The caller has already validated each ID against the authentication service.
+async function saveResponsibility(
+  row: Record<string, string | null | undefined>,
+  id: string,
+  columns: readonly string[],
 ) {
-  const supabase = createSupabaseServerClient();
-  const users: { id: string; name: string }[] = [];
-  let page: number | null = 1;
-
-  while (page !== null) {
-    const { data, error } = await supabase.auth.admin.listUsers({ page, perPage: 100 });
-    if (error) {
-      throw new TRPCError({
-        code: 'INTERNAL_SERVER_ERROR',
-        message: 'Não foi possível carregar os usuários para atribuição.',
-        cause: error,
-      });
+  try {
+    return await callData('assign', [id, row]);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'NOT_FOUND') {
+      throw new TRPCError({ code: 'NOT_FOUND', message: 'OS não encontrada.' });
     }
-    users.push(...data.users.filter(eligible).map(user => ({
-      id: user.id,
-      name: getName(user),
-    })));
-    page = data.nextPage ?? null;
+    if (isMissingColumn(error, columns)) {
+      throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
+    }
+    throw error;
   }
+}
 
-  return users.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+async function listAssignmentUsers(req: Request, scheduling = false) {
+  const users = await authRequest<Account[]>('directory', req);
+  return users.filter(user => !scheduling || isSchedulingUser(user))
+    .map(user => ({ id: user.id, name: scheduling ? getSchedulingName(user) : user.name }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
 }
 
 export const solicitacoesRouter = router({
   assignmentAvailable: protectedProcedure.query(() => areAssignmentColumnsAvailable(responsibilityColumns)),
   schedulingAssignmentAvailable: protectedProcedure.query(() => areAssignmentColumnsAvailable(schedulingColumns)),
-  assignees: protectedProcedure.query(() => listAssignmentUsers(canAssignToUser)),
+  assignees: protectedProcedure.query(({ ctx }) => listAssignmentUsers(ctx.req)),
   schedulingAssignees: protectedProcedure.query(({ ctx }) => {
     requireSchedulingEditor(ctx.user.role);
-    return listAssignmentUsers(isSchedulingUser, getSchedulingName);
+    return listAssignmentUsers(ctx.req, true);
   }),
 
   assign: protectedProcedure
     .input(z.object({ id: z.string(), assigneeId: assigneeInput }))
     .mutation(async ({ ctx, input }) => {
-      const supabase = createSupabaseServerClient();
-      const assignment = await resolveAssignee(supabase, input.assigneeId, ctx.user.openId);
-      const { data, error } = await supabase
-        .from('solicitacoes')
-        .update({ ...assignment, solic_atualizado_por: ctx.user.email })
-        .eq('id', input.id)
-        .eq('solic_ativo', true)
-        .select()
-        .maybeSingle();
-
-      if (error) {
-        if (isMissingColumn(error, responsibilityColumns)) {
-          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
-        }
-        throw new TRPCError({
-          code: 'INTERNAL_SERVER_ERROR',
-          message: 'Não foi possível salvar o responsável pela OS.',
-          cause: error,
-        });
-      }
-      if (!data) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'OS não encontrada.' });
-      }
+      const assignment = await resolveAssignee(ctx.req, input.assigneeId, ctx.user.openId);
+      const data = await saveResponsibility(
+        { ...assignment, solic_atualizado_por: ctx.user.email }, input.id, responsibilityColumns,
+      );
 
       await logAuditEvent({
         usuario: ctx.user.email || 'unknown',
@@ -219,29 +174,10 @@ export const solicitacoesRouter = router({
     .input(z.object({ id: z.string(), schedulerId: schedulerInput }))
     .mutation(async ({ ctx, input }) => {
       requireSchedulingEditor(ctx.user.role);
-      const supabase = createSupabaseServerClient();
-      const assignment = await resolveScheduler(supabase, input.schedulerId);
-      const { data, error } = await supabase
-        .from('solicitacoes')
-        .update({ ...assignment, solic_atualizado_por: ctx.user.email })
-        .eq('id', input.id)
-        .eq('solic_ativo', true)
-        .select()
-        .maybeSingle();
-
-      if (error) {
-        if (isMissingColumn(error, schedulingColumns)) {
-          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
-        }
-        throw new TRPCError({
-          code: 'INTERNAL_SERVER_ERROR',
-          message: 'Não foi possível salvar o responsável pelo agendamento.',
-          cause: error,
-        });
-      }
-      if (!data) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'OS não encontrada.' });
-      }
+      const assignment = await resolveScheduler(ctx.req, input.schedulerId);
+      const data = await saveResponsibility(
+        { ...assignment, solic_atualizado_por: ctx.user.email }, input.id, schedulingColumns,
+      );
 
       await logAuditEvent({
         usuario: ctx.user.email || 'unknown',
@@ -286,9 +222,8 @@ export const solicitacoesRouter = router({
       if (input.schedulerId) requireSchedulingEditor(ctx.user.role);
 
       try {
-        const supabase = createSupabaseServerClient();
         const creatorName = ctx.user.name || ctx.user.email;
-        const scheduling = input.schedulerId ? await resolveScheduler(supabase, input.schedulerId) : {};
+        const scheduling = input.schedulerId ? await resolveScheduler(ctx.req, input.schedulerId) : {};
         console.log('[tRPC] solicitacoes.create called with:', { nomeAtividade: input.nomeAtividade, cidade: input.cidade, usuario: ctx.user?.email });
         console.log('[tRPC] Address fields:', { rua: input.rua, numero: input.numero, cidade: input.cidade, uf: input.uf });
         
@@ -336,19 +271,7 @@ export const solicitacoesRouter = router({
         let empresaParceira: string | null = null;
         
         if (input.tecnicoId) {
-          const { createClient: createSupabaseClient } = await import('@supabase/supabase-js');
-          const tempSupabase = createSupabaseClient(
-            process.env.SUPABASE_URL!,
-            process.env.SUPABASE_SERVICE_ROLE_KEY!
-          );
-          
-          const { data: tecnicoData } = await tempSupabase
-            .from('tecnicos')
-            .select('tec_nome, tec_telefone, tec_cpf, tec_empresa_parceira')
-            .eq('id', input.tecnicoId)
-            .eq('tec_ativo', true)
-            .single();
-          
+          const tecnicoData = await callData('technicianContact', [input.tecnicoId]);
           if (tecnicoData) {
             tecnicoNome = tecnicoData.tec_nome || null;
             tecnicoTelefone = tecnicoData.tec_telefone || null;
@@ -357,32 +280,30 @@ export const solicitacoesRouter = router({
           }
         }
 
-        // Create solicitacao in Supabase
-        console.log('[tRPC] Preparing insert with:', { fullAddress, latitude, longitude, tecnicoNome, tecnicoTelefone });
-
+        // Create solicitacao in PostgreSQL
         const row = {
           ...scheduling,
           solic_nome: input.nomeAtividade,
-          solic_projeto: input.grupoProjeto,
-          solic_servico: input.servico,
-          solic_operadora: input.operadora,
-          solic_freshdesk: input.freshdeskTicket,
+          solic_projeto: input.grupoProjeto ?? null,
+          solic_servico: input.servico ?? null,
+          solic_operadora: input.operadora ?? null,
+          solic_freshdesk: input.freshdeskTicket ?? null,
           solic_contato_local: input.contatoLocal || null,
-          solic_cep: input.cep,
-          solic_rua: input.rua,
-          solic_numero: input.numero,
-          solic_complemento: input.complemento,
-          solic_bairro: input.bairro,
-          solic_cidade: input.cidade,
-          solic_uf: input.uf,
+          solic_cep: input.cep ?? null,
+          solic_rua: input.rua ?? null,
+          solic_numero: input.numero ?? null,
+          solic_complemento: input.complemento ?? null,
+          solic_bairro: input.bairro ?? null,
+          solic_cidade: input.cidade ?? null,
+          solic_uf: input.uf ?? null,
           solic_data_atividade: input.dataAtividade || null,
           solic_hora_atividade: input.horaAtividade || null,
           solic_status: input.status || 'Pendente',
-          solic_observacoes: input.observacoes,
+          solic_observacoes: input.observacoes ?? null,
           solic_tecnico_id: input.tecnicoId || null,
-          solic_data_criacao: new Date().toISOString(),
-          solic_criado_por: ctx.user?.email,
-          solic_atualizado_por: ctx.user?.email,
+          solic_data_criacao: getSolicitacaoCalendarDate(),
+          solic_criado_por: ctx.user.email,
+          solic_atualizado_por: ctx.user.email,
           solic_endereco: fullAddress,
           solic_latitude: latitude,
           solic_longitude: longitude,
@@ -391,26 +312,13 @@ export const solicitacoesRouter = router({
           solic_tecnico_cpf: tecnicoCpf,
           solic_empresa_parceira: empresaParceira,
         };
-        const { data, error } = await supabase.from('solicitacoes').insert([{
+        const novaSolicitacao = await callData('createOrder', [{
           ...row,
           solic_criado_por_nome: creatorName,
           solic_atribuido_a: ctx.user.openId,
           solic_atribuido_a_nome: creatorName,
-        }]).select();
-
-        if (error && isMissingColumn(error, [...responsibilityColumns, ...schedulingColumns])) {
-          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
-        }
-
-        console.log('[tRPC] Insert result - data:', data?.[0], 'error:', error);
-        
-        if (error) {
-          console.error('Error creating solicitacao:', error);
-          throw new Error(error.message);
-        }
-
-        const novaSolicitacao = data?.[0];
-        const osId = novaSolicitacao?.id;
+        }]);
+        const osId = novaSolicitacao.id;
 
         // Integração Automática com Freshdesk
         if (input.freshdeskTicket && osId) {
@@ -491,101 +399,48 @@ export const solicitacoesRouter = router({
           acao: 'create',
           descricao: `Solicitação criada: ${input.nomeAtividade}`,
           tipoDocumento: 'solicitacao',
-          idDocumento: osId || 'unknown',
+          idDocumento: String(osId),
           dadosDepois: novaSolicitacao,
         });
 
-        return novaSolicitacao ? withResponsibility(novaSolicitacao) : novaSolicitacao;
+        return withResponsibility(novaSolicitacao);
       } catch (error) {
+        if (isMissingColumn(error, [...responsibilityColumns, ...schedulingColumns])) {
+          throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
+        }
         console.error('Error in solicitacoes.create:', error);
         throw error;
       }
     }),
 
-  list: protectedProcedure.query(async ({ ctx }) => {
-    try {
-      console.log('[tRPC] solicitacoes.list called');
-      const { createClient } = await import('@supabase/supabase-js');
-      const supabase = createClient(
-        process.env.SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!
-      );
-
-      const { data, error } = await supabase
-        .from('solicitacoes')
-        .select('*, tecnicos:solic_tecnico_id(id, tec_nome, tec_cpf, tec_telefone, tec_empresa_parceira)')
-        .eq('solic_ativo', true)
-        .neq('solic_status', 'cancelada')
-        .order('solic_data_criacao', { ascending: false });
-
-      if (error) {
-        console.error('Error fetching solicitacoes:', error);
-        throw new Error(error.message);
-      }
-
-      // Transform data to flatten technician info
-      const transformedData = (data || []).map((sol: any) => ({
-        ...withResponsibility(sol),
-        solic_tecnico_nome: sol.tecnicos?.tec_nome || '',
-        solic_tecnico_cpf: sol.tecnicos?.tec_cpf || '',
-        solic_tecnico_telefone: sol.tecnicos?.tec_telefone || '',
-        solic_tecnico_empresa: sol.tecnicos?.tec_empresa_parceira || sol.solic_empresa_parceira || '',
-        solic_empresa_parceira: getSolicitacaoEmpresaParceira(sol),
-      }));
-      console.log('[tRPC] solicitacoes.list returned:', transformedData?.length || 0, 'solicitacoes');
-      return transformedData || [];
-    } catch (error) {
-      console.error('Error in solicitacoes.list:', error);
-      throw error;
-    }
+  list: protectedProcedure.query(async () => {
+    const data = await callData('listOrders', []);
+    return data.map(sol => ({
+      ...withResponsibility(sol),
+      solic_tecnico_nome: sol.tecnicos?.tec_nome || '',
+      solic_tecnico_cpf: sol.tecnicos?.tec_cpf || '',
+      solic_tecnico_telefone: sol.tecnicos?.tec_telefone || '',
+      solic_tecnico_empresa: sol.tecnicos?.tec_empresa_parceira || sol.solic_empresa_parceira || '',
+      solic_empresa_parceira: getSolicitacaoEmpresaParceira(sol),
+    }));
   }),
 
-  statusOptions: protectedProcedure.query(() => listSolicitacaoStatuses(createSupabaseServerClient())),
+  statusOptions: protectedProcedure.query(() => listSolicitacaoStatuses()),
 
   filter: protectedProcedure
     .input(solicitacaoFilterInput)
     .query(async ({ input, ctx }) => {
       assertSolicitacaoFilterAccess(input, ctx.user.role);
-
-      try {
-        console.log('[tRPC] solicitacoes.filter called with:', input);
-        const supabase = createSupabaseServerClient();
-        const filtered = await listSolicitacoesByFilters(supabase, input);
-        const filterSummary = getFilterSummary(input);
-        console.log(`[tRPC] solicitacoes.filter returned: ${filtered.length} solicitacoes (${filterSummary})`);
-        return filtered.map(withResponsibility);
-      } catch (error) {
-        console.error('Error in solicitacoes.filter:', error);
-        throw error;
-      }
+      const filtered = await listSolicitacoesByFilters(input);
+      return filtered.map(row => withResponsibility(row));
     }),
 
   getById: protectedProcedure
     .input(z.object({ id: z.string() }))
-    .query(async ({ input, ctx }) => {
-      try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
-        const { data, error } = await supabase
-          .from('solicitacoes')
-          .select('*')
-          .eq('id', input.id)
-          .single();
-
-        if (error) {
-          console.error('Error fetching solicitacao:', error);
-          throw new Error(error.message);
-        }
-
-        return withResponsibility(data);
-      } catch (error) {
-        console.error('Error in solicitacoes.getById:', error);
-        throw error;
-      }
+    .query(async ({ input }) => {
+      const row = await callData('order', [input.id]);
+      if (!row) throw new TRPCError({ code: 'NOT_FOUND', message: 'OS não encontrada.' });
+      return withResponsibility(row);
     }),
 
   update: protectedProcedure
@@ -626,12 +481,6 @@ export const solicitacoesRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
         const { id, ...updateData } = input;
 
         const updatePayload: any = {};
@@ -649,17 +498,17 @@ export const solicitacoesRouter = router({
         if (updateData.cidade !== undefined) updatePayload.solic_cidade = updateData.cidade;
         if (updateData.uf !== undefined) updatePayload.solic_uf = updateData.uf;
         if (updateData.dataAtividade !== undefined) updatePayload.solic_data_atividade = updateData.dataAtividade;
-        if (updateData.horaAtividade !== undefined) updatePayload.solic_hora_atividade = updateData.horaAtividade;
-        if (updateData.dataConclusao !== undefined) updatePayload.solic_data_conclusao = updateData.dataConclusao;
-        if (updateData.horarioChegada !== undefined) updatePayload.solic_horario_chegada = updateData.horarioChegada;
-        if (updateData.horarioLiberacao !== undefined) updatePayload.solic_horario_liberacao = updateData.horarioLiberacao;
-        if (updateData.horarioTermino !== undefined) updatePayload.solic_horario_termino = updateData.horarioTermino;
+        if (updateData.horaAtividade !== undefined) updatePayload.solic_hora_atividade = updateData.horaAtividade || null;
+        if (updateData.dataConclusao !== undefined) updatePayload.solic_data_conclusao = updateData.dataConclusao || null;
+        if (updateData.horarioChegada !== undefined) updatePayload.solic_horario_chegada = updateData.horarioChegada || null;
+        if (updateData.horarioLiberacao !== undefined) updatePayload.solic_horario_liberacao = updateData.horarioLiberacao || null;
+        if (updateData.horarioTermino !== undefined) updatePayload.solic_horario_termino = updateData.horarioTermino || null;
         if (updateData.totalHoras !== undefined) updatePayload.solic_total_horas = updateData.totalHoras;
         if (updateData.status !== undefined) updatePayload.solic_status = updateData.status;
         if (updateData.observacoes !== undefined) updatePayload.solic_observacoes = updateData.observacoes;
         if (updateData.faturamento !== undefined) updatePayload.solic_faturamento = updateData.faturamento;
-        if (updateData.tecnicoId !== undefined) updatePayload.solic_tecnico_id = updateData.tecnicoId;
-        if (updateData.tecnicoEscolhido !== undefined) updatePayload.solic_tecnico_id = updateData.tecnicoEscolhido.id;
+        if (updateData.tecnicoId !== undefined) updatePayload.solic_tecnico_id = updateData.tecnicoId || null;
+        if (updateData.tecnicoEscolhido !== undefined) updatePayload.solic_tecnico_id = updateData.tecnicoEscolhido.id || null;
 
         updatePayload.solic_atualizado_por = ctx.user?.email;
         
@@ -671,15 +520,7 @@ export const solicitacoesRouter = router({
         
         if (addressFieldsChanged) {
           console.log('[tRPC] Address fields changed, recalculating...');
-          const { data: currentData } = await supabase
-            .from('solicitacoes')
-            .select('solic_rua, solic_numero, solic_complemento, solic_bairro, solic_cidade, solic_uf, solic_cep')
-            .eq('id', id)
-            .single();
-          
-          console.log('[tRPC] Current data from DB:', currentData);
-          console.log('[tRPC] Update data:', updateData);
-          
+          const currentData = await callData('orderAddress', [id]);
           if (currentData) {
             const rua = updateData.rua !== undefined ? updateData.rua : currentData.solic_rua;
             const numero = updateData.numero !== undefined ? updateData.numero : currentData.solic_numero;
@@ -712,13 +553,7 @@ export const solicitacoesRouter = router({
           const tecnicoId = updateData.tecnicoEscolhido?.id || updateData.tecnicoId;
           
           if (tecnicoId) {
-            const { data: tecnicoData } = await supabase
-              .from('tecnicos')
-              .select('tec_nome, tec_telefone, tec_cpf, tec_empresa_parceira')
-              .eq('id', tecnicoId)
-              .eq('tec_ativo', true)
-              .single();
-            
+            const tecnicoData = await callData('technicianContact', [tecnicoId]);
             if (tecnicoData) {
               updatePayload.solic_tecnico_nome = tecnicoData.tec_nome || null;
               updatePayload.solic_tecnico_telefone = tecnicoData.tec_telefone || null;
@@ -733,16 +568,7 @@ export const solicitacoesRouter = router({
           }
         }
 
-        const { data, error } = await supabase
-          .from('solicitacoes')
-          .update(updatePayload)
-          .eq('id', id)
-          .select();
-
-        if (error) {
-          console.error('Error updating solicitacao:', error);
-          throw new Error(error.message);
-        }
+        const data = await callData('updateOrder', [id, updatePayload]);
 
         await logAuditEvent({
           usuario: ctx.user?.email || 'unknown',
@@ -824,21 +650,7 @@ export const solicitacoesRouter = router({
     .input(z.object({ id: z.string() }))
     .mutation(async ({ input, ctx }) => {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
-        const { data, error } = await supabase
-          .from('solicitacoes')
-          .update({ solic_ativo: false })
-          .eq('id', input.id)
-          .select();
-
-        if (error) {
-          throw new Error(error.message);
-        }
+        const data = await callData('deactivateOrder', [input.id]);
 
         await logAuditEvent({
           usuario: ctx.user?.email || 'unknown',

@@ -1,14 +1,7 @@
+import { callData } from '../dataClient';
 import { z } from 'zod';
 import { router, protectedProcedure, adminMasterProcedure } from '../_core/trpc';
 import { unifiService } from '../services/unifiService';
-
-async function getSupabase() {
-  const { createClient } = await import('@supabase/supabase-js');
-  return createClient(
-    process.env.SUPABASE_URL || '',
-    process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-  );
-}
 
 const ssidRuleSchema = z.object({
   id: z.string(),
@@ -32,71 +25,40 @@ const profileInputSchema = z.object({
   isDefault: z.boolean().default(false),
 });
 
+export type UnifiSsidRule = z.infer<typeof ssidRuleSchema>;
+export type UnifiSiteProfile = z.infer<typeof profileInputSchema> & { id: number };
+
 export const unifiRouter = router({
   // =========================================================================
-  // 1. GESTÃO DE PERFIS DE SITE (Supabase: tabela unifi_site_profiles)
+  // 1. GESTÃO DE PERFIS DE SITE (PostgreSQL: tabela unifi_site_profiles)
   // =========================================================================
   listProfiles: protectedProcedure.query(async () => {
-    const supabase = await getSupabase();
-    const { data, error } = await supabase
-      .from('unifi_site_profiles')
-      .select('*')
-      .order('id', { ascending: true });
-
-    if (error) {
-      console.error('[UniFi] Erro ao listar perfis:', error.message);
-      return [];
-    }
-    return data || [];
+    return callData('profiles', []);
   }),
 
   createProfile: adminMasterProcedure
     .input(profileInputSchema)
     .mutation(async ({ input }) => {
-      const supabase = await getSupabase();
-      if (input.isDefault) {
-        await supabase.from('unifi_site_profiles').update({ isDefault: false }).neq('id', 0);
-      }
-      const { error } = await supabase.from('unifi_site_profiles').insert([input]);
-      if (error) throw new Error(`Erro ao criar perfil: ${error.message}`);
+      await callData('saveProfile', [input]);
       return { success: true, message: 'Perfil de site criado com sucesso!' };
     }),
 
   updateProfile: adminMasterProcedure
     .input(profileInputSchema.extend({ id: z.number() }))
     .mutation(async ({ input }) => {
-      const supabase = await getSupabase();
       const { id, ...data } = input;
-      if (data.isDefault) {
-        await supabase.from('unifi_site_profiles').update({ isDefault: false }).neq('id', id);
-      }
-      const { error } = await supabase
-        .from('unifi_site_profiles')
-        .update(data)
-        .eq('id', id);
-      if (error) throw new Error(`Erro ao atualizar perfil: ${error.message}`);
+      await callData('saveProfile', [data, id]);
       return { success: true, message: 'Perfil de site atualizado com sucesso!' };
     }),
 
   deleteProfile: adminMasterProcedure
     .input(z.object({ id: z.number() }))
     .mutation(async ({ input }) => {
-      const supabase = await getSupabase();
-      const { error } = await supabase
-        .from('unifi_site_profiles')
-        .delete()
-        .eq('id', input.id);
-      if (error) throw new Error(`Erro ao remover perfil: ${error.message}`);
+      await callData('deleteProfile', [input.id]);
       return { success: true, message: 'Perfil removido.' };
     }),
 
   seedDefaultProfile: adminMasterProcedure.mutation(async () => {
-    const supabase = await getSupabase();
-    const { data: existing } = await supabase.from('unifi_site_profiles').select('id').limit(1);
-    if (existing && existing.length > 0) {
-      return { success: false, message: 'Já existem perfis cadastrados no banco.' };
-    }
-
     const defaultProfile = {
       name: 'Bradesco - AG Varejo',
       unifiSiteId: 'zll6zc7d',
@@ -128,8 +90,8 @@ export const unifiRouter = router({
       ],
     };
 
-    const { error } = await supabase.from('unifi_site_profiles').insert([defaultProfile]);
-    if (error) throw new Error(`Erro ao criar perfil padrão: ${error.message}`);
+    const created = await callData('seedProfile', [profileInputSchema.parse(defaultProfile)]);
+    if (!created) return { success: false, message: 'Já existem perfis cadastrados no banco.' };
     return { success: true, message: 'Perfil padrão Bradesco AG Varejo criado!' };
   }),
 
@@ -171,14 +133,8 @@ export const unifiRouter = router({
       })
     )
     .mutation(async ({ input }) => {
-      const supabase = await getSupabase();
-      const { data: profile, error } = await supabase
-        .from('unifi_site_profiles')
-        .select('*')
-        .eq('id', input.profileId)
-        .single();
-
-      if (error || !profile) {
+      const profile = await callData('profile', [input.profileId]);
+      if (!profile) {
         throw new Error('Perfil de site não encontrado.');
       }
 

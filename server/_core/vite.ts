@@ -20,6 +20,24 @@ export async function setupVite(app: Express, server: Server) {
     appType: "custom",
   });
 
+  // Reject requests for server files before Vite can broadcast a load error over HMR.
+  const projectRoot = path.dirname(vite.config.root);
+  const browserRoots = [vite.config.root, path.join(projectRoot, "shared"), path.join(projectRoot, "node_modules")];
+  app.use((req, res, next) => {
+    let requestPath: string;
+    try {
+      requestPath = path.posix.normalize(decodeURIComponent(req.path));
+    } catch {
+      return res.sendStatus(400);
+    }
+    if (/^\/vite\.config\.[cm]?[jt]s$/i.test(requestPath)) return res.sendStatus(404);
+    if (requestPath.startsWith("/@fs/")) {
+      const file = path.resolve("/", requestPath.slice("/@fs/".length));
+      if (!browserRoots.some(root => file.startsWith(root + path.sep))) return res.sendStatus(404);
+    }
+    next();
+  });
+
   app.use(vite.middlewares);
   app.use("*", async (req, res, next) => {
     const url = req.originalUrl;

@@ -10,7 +10,7 @@ import { trpc } from '@/lib/trpc';
 import { toast } from 'sonner';
 
 interface Usuario {
-  id: number;
+  id: string;
   uid: string;
   email: string;
   name: any;
@@ -25,7 +25,7 @@ export default function Usuarios() {
   const { user, loading: authLoading } = useAuth();
   const [searchTerm, setSearchTerm] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [formData, setFormData] = useState<{
     email: string;
     name: string;
@@ -41,6 +41,12 @@ export default function Usuarios() {
   // tRPC queries and mutations
   const { data: usuarios = [], isLoading, refetch } = trpc.usuarios.list.useQuery(undefined, {
     enabled: !!user && (user.role === 'adminmaster' || user.role === 'admin'),
+  });
+
+  const [resetURL, setResetURL] = useState('');
+  const resetMutation = trpc.usuarios.resetLink.useMutation({
+    onSuccess: ({ token }) => setResetURL(window.location.origin + '/reset-password#token=' + token),
+    onError: error => toast.error(error.message),
   });
 
   const createMutation = trpc.usuarios.create.useMutation({
@@ -79,6 +85,7 @@ export default function Usuarios() {
 
   const resetForm = () => {
     setFormData({ email: '', name: '', role: 'analista', password: '' });
+    setResetURL('');
     setEditingId(null);
   };
 
@@ -118,8 +125,8 @@ export default function Usuarios() {
         password: formData.password || undefined,
       });
     } else {
-      if (!formData.password || formData.password.length < 6) {
-        toast.error('A senha deve ter pelo menos 6 caracteres');
+      if (!formData.password || formData.password.length < 8) {
+        toast.error('A senha deve ter pelo menos 8 caracteres');
         return;
       }
       createMutation.mutate({
@@ -131,7 +138,7 @@ export default function Usuarios() {
     }
   };
 
-  const handleDeletar = async (id: number, role: string) => {
+  const handleDeletar = async (id: string, role: string) => {
     if (!canDeleteUser(role)) {
       toast.error('Você não tem permissão para deletar este usuário');
       return;
@@ -154,6 +161,7 @@ export default function Usuarios() {
       role: usuario.role,
       password: ''
     });
+    setResetURL('');
     setEditingId(usuario.id);
     setShowModal(true);
   };
@@ -368,8 +376,21 @@ export default function Usuarios() {
                     type="password"
                     value={formData.password}
                     onChange={(e) => setFormData({ ...formData, password: e.target.value })}
-                    placeholder="Mínimo 6 caracteres"
+                    placeholder="Mínimo 8 caracteres"
                   />
+                </div>
+              )}
+
+              {editingId && user?.role === 'adminmaster' && (
+                <div className="space-y-2">
+                  <Button type="button" variant="outline" disabled={resetMutation.isPending}
+                    onClick={() => resetMutation.mutate({ id: editingId })}>
+                    Gerar link de redefinição
+                  </Button>
+                  {resetURL && <>
+                    <Input readOnly value={resetURL} onFocus={event => event.target.select()} />
+                    <p className="text-sm">Envie o link apenas ao titular. Válido por 30 minutos e para um único uso.</p>
+                  </>}
                 </div>
               )}
 
@@ -382,7 +403,7 @@ export default function Usuarios() {
                     onChange={(e) => setFormData({ ...formData, password: e.target.value })}
                     placeholder="Deixe em branco para manter a senha atual"
                   />
-                  <p className="text-xs text-gray-500 mt-1">Mínimo 6 caracteres se preenchido</p>
+                  <p className="text-xs text-gray-500 mt-1">Mínimo 8 caracteres se preenchido</p>
                 </div>
               )}
 

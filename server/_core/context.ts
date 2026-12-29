@@ -1,20 +1,20 @@
 import type { CreateExpressContextOptions } from "@trpc/server/adapters/express";
-import type { User } from "../../drizzle/schema";
 import { sdk } from "./sdk";
+import { sessionToken } from "../authClient";
 
 export type TrpcContext = {
   req: CreateExpressContextOptions["req"];
   res: CreateExpressContextOptions["res"];
-  user: User | null;
+  user: Awaited<ReturnType<typeof sdk.authenticateRequest>> | null;
 };
 
 export async function createContext(
   opts: CreateExpressContextOptions
 ): Promise<TrpcContext> {
-  let user: User | null = null;
+  let user: TrpcContext["user"] = null;
 
   try {
-    user = await sdk.authenticateRequest(opts.req);
+    if (sessionToken(opts.req)) user = await sdk.authenticateRequest(opts.req);
   } catch (error) {
     // Authentication is optional for public procedures.
     console.warn('[Context] Authentication failed:', error instanceof Error ? error.message : error);

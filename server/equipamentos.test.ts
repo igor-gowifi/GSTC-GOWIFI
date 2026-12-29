@@ -1,182 +1,80 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
-import { createClient } from '@supabase/supabase-js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { equipamentosRouter } from './routers/equipamentos';
+import type { TrpcContext } from './_core/context';
 
-/**
- * Testes para o endpoint de equipamentos
- * Credenciais de teste:
- * - Email: matheus.oliveira@gowifi.com.br
- * - Senha: Matheus@2025
- */
+const { execute } = vi.hoisted(() => ({ execute: vi.fn() }));
+vi.mock('./dataClient', async () => ({
+  callData: async (name: string, args: unknown[]) => {
+    const { operations } = await import('./data/operations');
+    return operations[name](...args);
+  },
+}));
+vi.mock('./data/postgres', () => ({
+  sql: (parts: TemplateStringsArray | object, ...values: unknown[]) =>
+    'raw' in parts ? execute(parts.join('?'), ...values) : parts,
+}));
 
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || '';
-const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+const caller = equipamentosRouter.createCaller({
+  user: { role: 'admin' },
+  req: { headers: {} },
+  res: {},
+} as TrpcContext);
 
-let supabase: ReturnType<typeof createClient>;
-let testTecnicoId: string;
-let testEquipamentoId: string;
+const tecnicoId = '7d793dd0-24e1-43f4-8453-e70186c7a0d2';
+const id = '202af4e5-3811-4e64-b74b-9b18d68da4f9';
 
-describe('Equipamentos API', () => {
-  beforeAll(async () => {
-    supabase = createClient(SUPABASE_URL, SUPABASE_KEY);
+describe('Histórico de equipamentos no PostgreSQL', () => {
+  beforeEach(() => execute.mockReset());
 
-    // Get first technician for testing
-    const { data: tecnicos } = await supabase
-      .from('tecnicos')
-      .select('id')
-      .limit(1);
-
-    if (tecnicos && tecnicos.length > 0) {
-      testTecnicoId = tecnicos[0].id;
-    }
+  it('cria um empréstimo usando as colunas da tabela migrada', async () => {
+    execute.mockResolvedValue([{ id, tecnico_id: tecnicoId, status: 'emprestado' }]);
+    const row = await caller.create({ tecnicoId, equipamentoNome: 'AP', equipamentoModelo: 'Modelo' });
+    expect(row?.id).toBe(id);
+    expect(execute).toHaveBeenCalledWith(
+      expect.stringContaining('INSERT INTO public.tecnicos_equipamentos_historico'),
+      expect.objectContaining({ tecnico_id: tecnicoId, equipamento_nome: 'AP', status: 'emprestado' }),
+    );
   });
 
-  it('should create a new equipment', async () => {
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .insert({
-        tecnico_id: testTecnicoId,
-        equipamento_nome: 'Aruba',
-        equipamento_marca: 'Aruba',
-        equipamento_modelo: 'AP-303',
-        equipamento_id_estoque: '0001',
-        observacoes: 'Equipamento de teste',
-        status: 'emprestado',
-        criado_por: 'matheus.oliveira@gowifi.com.br',
-      })
-      .select();
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(data?.[0]).toHaveProperty('id');
-    expect(data?.[0].equipamento_nome).toBe('Aruba');
-    expect(data?.[0].equipamento_modelo).toBe('AP-303');
-    
-    if (data && data.length > 0) {
-      testEquipamentoId = data[0].id;
-    }
+  it('consulta somente o histórico ativo do técnico', async () => {
+    execute.mockResolvedValue([{ id }]);
+    expect(await caller.historicoByTecnico({ tecnicoId })).toEqual([{ id }]);
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('WHERE tecnico_id = ? AND equip_ativo'), tecnicoId);
   });
 
-  it('should retrieve equipment by technician', async () => {
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .select('*')
-      .eq('tecnico_id', testTecnicoId);
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(Array.isArray(data)).toBe(true);
-    expect(data?.length).toBeGreaterThan(0);
+  it('filtra por status e inclui os dados do técnico', async () => {
+    execute.mockResolvedValue([]);
+    await caller.historicoByStatus({ status: 'emprestado' });
+    expect(execute.mock.calls[1][0]).toContain('LEFT JOIN public.tecnicos');
+    expect(execute.mock.calls[0][0]).toContain('e.status = ?');
+    expect(execute.mock.calls[0][1]).toBe('emprestado');
   });
 
-  it('should update equipment', async () => {
-    if (!testEquipamentoId) {
-      expect.fail('No equipment ID to test update');
-    }
-
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .update({
-        equipamento_modelo: 'AP-305',
-        observacoes: 'Modelo atualizado',
-        atualizado_por: 'matheus.oliveira@gowifi.com.br',
-      })
-      .eq('id', testEquipamentoId)
-      .select();
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(data?.[0].equipamento_modelo).toBe('AP-305');
+  it('atualiza modelo e observações por ID', async () => {
+    execute.mockResolvedValue([{ id }]);
+    await caller.update({ id, equipamentoModelo: 'Novo modelo', observacoes: 'Alterado' });
+    expect(execute).toHaveBeenCalledWith(
+      expect.stringContaining('UPDATE public.tecnicos_equipamentos_historico'),
+      { equipamento_modelo: 'Novo modelo', observacoes: 'Alterado' }, id,
+    );
   });
 
-  it('should mark equipment as returned', async () => {
-    if (!testEquipamentoId) {
-      expect.fail('No equipment ID to test return');
-    }
-
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .update({
-        status: 'devolvido',
-        data_devolucao: new Date().toISOString(),
-        atualizado_por: 'matheus.oliveira@gowifi.com.br',
-      })
-      .eq('id', testEquipamentoId)
-      .select();
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(data?.[0].status).toBe('devolvido');
-    expect(data?.[0].data_devolucao).toBeDefined();
+  it('grava a devolução com a data fornecida', async () => {
+    execute.mockResolvedValue([{ id, status: 'devolvido' }]);
+    const dataDevolucao = '2026-12-20T15:00:00Z';
+    await caller.markAsReturned({ id, dataDevolucao });
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('UPDATE public.tecnicos_equipamentos_historico'),
+      { status: 'devolvido', data_devolucao: dataDevolucao }, id);
   });
 
-  it('should retrieve all equipment history', async () => {
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .select('*');
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(Array.isArray(data)).toBe(true);
+  it('inativa o registro ao excluir', async () => {
+    execute.mockResolvedValue([]);
+    await caller.delete({ id });
+    expect(execute).toHaveBeenCalledWith(expect.stringContaining('SET equip_ativo = false'), id);
   });
 
-  it('should filter equipment by status', async () => {
-    const { data, error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .select('*')
-      .eq('status', 'emprestado');
-
-    expect(error).toBeNull();
-    expect(data).toBeDefined();
-    expect(Array.isArray(data)).toBe(true);
-    
-    // All returned equipment should have emprestado status
-    if (data && data.length > 0) {
-      data.forEach((eq) => {
-        expect(eq.status).toBe('emprestado');
-      });
-    }
-  });
-
-  it('should delete equipment', async () => {
-    if (!testEquipamentoId) {
-      expect.fail('No equipment ID to test delete');
-    }
-
-    const { error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .delete()
-      .eq('id', testEquipamentoId);
-
-    expect(error).toBeNull();
-
-    // Verify deletion
-    const { data } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .select('*')
-      .eq('id', testEquipamentoId);
-
-    expect(data).toEqual([]);
-  });
-
-  it('should validate required fields', async () => {
-    // Try to create without required fields
-    const { error } = await supabase
-      .from('tecnicos_equipamentos_historico')
-      .insert({
-        tecnico_id: testTecnicoId,
-        // Missing required fields
-      });
-
-    expect(error).toBeDefined();
-  });
-
-  afterAll(async () => {
-    // Cleanup - delete test equipment if it still exists
-    if (testEquipamentoId) {
-      await supabase
-        .from('tecnicos_equipamentos_historico')
-        .delete()
-        .eq('id', testEquipamentoId);
-    }
+  it('rejeita um empréstimo sem nome antes do acesso à tabela', async () => {
+    await expect(caller.create({ tecnicoId } as any)).rejects.toThrow();
+    expect(execute).not.toHaveBeenCalled();
   });
 });

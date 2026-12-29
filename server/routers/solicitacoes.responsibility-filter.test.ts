@@ -2,8 +2,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TrpcContext } from "../_core/context";
 import { solicitacoesRouter } from "./solicitacoes";
 
-const { from } = vi.hoisted(() => ({ from: vi.fn() }));
-vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ from }) }));
+import { page } from '../test/solicitacaoPages';
+vi.mock('../dataClient', async () => ({ callData: async (_name: string, args: any[]) => (await import('../data/pages')).readPage(...args) }));
+vi.mock('../data/postgres', async () => ({ sql: (await import('../test/solicitacaoPages')).sql }));
 
 const creatorId = "7d793dd0-24e1-43f4-8453-e70186c7a0d2";
 const assigneeId = "202af4e5-3811-4e64-b74b-9b18d68da4f9";
@@ -37,7 +38,7 @@ describe("Filtros por responsável", () => {
     const caller = solicitacoesRouter.createCaller(createContext(role));
 
     await expect(caller.filter(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
-    expect(from).not.toHaveBeenCalled();
+    expect(page).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -50,27 +51,18 @@ describe("Filtros por responsável", () => {
       solic_atribuido_a: assigneeId,
       solic_agendamento_responsavel_id: creatorId,
     };
-    const query = {
-      select: vi.fn().mockReturnThis(),
-      eq: vi.fn().mockReturnThis(),
-      order: vi.fn().mockReturnThis(),
-      range: vi.fn()
-        .mockResolvedValueOnce({ data: [row], error: null })
-        .mockResolvedValueOnce({ data: [{ ...row, id: 490 }], error: null })
-        .mockResolvedValueOnce({ data: [], error: null }),
-    };
-    from.mockReturnValue(query);
+    page.mockResolvedValueOnce([row]).mockResolvedValueOnce([{ ...row, id: 490 }]).mockResolvedValueOnce([]);
     const caller = solicitacoesRouter.createCaller(createContext(role));
 
     await expect(caller.filter(input)).resolves.toMatchObject([
       { id: 489, assigneeId, schedulerId: creatorId },
       { id: 490, assigneeId, schedulerId: creatorId },
     ]);
-    expect(query.eq.mock.calls).toEqual([
-      ["solic_ativo", true],
-      ...("assigneeId" in input ? [["solic_atribuido_a", assigneeId]] : []),
-      ...("schedulerId" in input ? [["solic_agendamento_responsavel_id", creatorId]] : []),
-    ]);
-    expect(query.range.mock.calls).toEqual([[0, 999], [1, 1000], [2, 1001]]);
+    for (const [statement] of page.mock.calls) {
+      expect(statement).toContain('WHERE s.solic_ativo');
+      if ('assigneeId' in input) expect(statement).toContain('s.solic_atribuido_a = ' + assigneeId);
+      if ('schedulerId' in input) expect(statement).toContain('s.solic_agendamento_responsavel_id = ' + creatorId);
+    }
+    expect(page.mock.calls.map(([, limit, offset]) => [limit, offset])).toEqual([[1000, 0], [1000, 1], [1000, 2]]);
   });
 });

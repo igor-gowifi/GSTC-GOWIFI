@@ -1,4 +1,4 @@
-import { createClient } from '@supabase/supabase-js';
+import { insertAuditLog } from './db';
 
 export interface AuditLogInput {
   usuario: string;
@@ -14,11 +14,6 @@ export interface AuditLogInput {
 export async function logAuditEvent(input: AuditLogInput): Promise<void> {
   try {
     console.log('[AUDIT] logAuditEvent called with:', { usuario: input.usuario, acao: input.acao });
-    const supabase = createClient(
-      process.env.SUPABASE_URL!,
-      process.env.SUPABASE_SERVICE_ROLE_KEY!
-    );
-
     // Usar GMT-3 (timezone do Brasil)
     const agora = new Date();
     const offsetGMT3 = -3 * 60 * 60 * 1000; // GMT-3 em milissegundos
@@ -26,25 +21,18 @@ export async function logAuditEvent(input: AuditLogInput): Promise<void> {
     const dataFormatada = new Date(timestamp).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
 
     console.log('[AUDIT] Inserting into audit_logs:', { usuario: input.usuario, acao: input.acao, timestamp });
-    const { data, error } = await supabase.from('audit_logs').insert([{
+    await insertAuditLog({
       timestamp,
       data_formatada: dataFormatada,
       usuario: input.usuario,
       usuario_nome: input.usuarioNome || input.usuario,
       acao: input.acao,
       descricao: input.descricao,
-      tipo_documento: input.tipoDocumento,
+      tipo_documento: input.tipoDocumento === 'usuario' ? 'login' : input.tipoDocumento,
       id_documento: input.idDocumento,
       dados_antes: input.dadosAntes || null,
       dados_depois: input.dadosDepois || null,
-    }]);
-    
-    if (error) {
-      console.error('[AUDIT] Error inserting audit log:', error);
-      console.error('[AUDIT] Error details:', JSON.stringify(error, null, 2));
-    } else {
-      console.log('[AUDIT] Audit log inserted successfully:', { usuario: input.usuario, acao: input.acao });
-    }
+    });
   } catch (error) {
     console.error('[AUDIT] Failed to log audit event:', error);
     // Don't throw - audit logging should not break the main operation

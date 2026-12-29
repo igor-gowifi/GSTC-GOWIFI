@@ -1,5 +1,45 @@
 services:
+  auth:
+    image: gowifi-management-app-dev-app:latest
+    container_name: gowifi-auth-dev
+    restart: unless-stopped
+    command: ["node", "--import", "tsx", "server/auth/index.ts"]
+    env_file:
+      - .env.auth
+      - .env.auth-client
+    volumes:
+      - ./server/auth:/app/server/auth:ro
+    networks:
+      - auth-private
+      - database-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  data:
+    image: gowifi-management-app-dev-app:latest
+    container_name: gowifi-data-dev
+    restart: unless-stopped
+    command: ["node", "--import", "tsx", "server/data/index.ts"]
+    env_file:
+      - .env.data
+      - .env.internal
+    volumes:
+      - ./server/data:/app/server/data:ro
+      - ./shared:/app/shared:ro
+    networks:
+      - data-private
+      - database-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 8s
+      retries: 5
+      start_period: 10s
+
   app:
+    image: gowifi-management-app-dev-app:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -7,16 +47,37 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+      - .env.internal
+      - .env.auth-client
     environment:
       - NODE_ENV=development
       - PORT=3001
+      - DATA_API_URL=http://data:3002
+      - AUTH_API_URL=http://auth:3003
+    depends_on:
+      auth:
+        condition: service_healthy
+      data:
+        condition: service_healthy
     ports:
       - '3001:3001'
     networks:
       - gowifi-network
+      - data-private
+      - auth-private
     volumes:
       - ./database:/app/database
+      - ./server:/app/server:ro
+      - ./shared:/app/shared:ro
+      - ./client:/app/client:ro
 
 networks:
   gowifi-network:
     driver: bridge
+  data-private:
+    internal: true
+  auth-private:
+    internal: true
+  database-network:
+    external: true
+    name: data-gowifi_gowifi-db-net

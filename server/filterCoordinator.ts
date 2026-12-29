@@ -30,7 +30,13 @@ export interface FilterInput {
 }
 
 export interface Solicitacao {
-  id: string;
+  id: string | number;
+  solic_criado_por?: string | null;
+  solic_criado_por_nome?: string | null;
+  solic_atribuido_a?: string | null;
+  solic_atribuido_a_nome?: string | null;
+  solic_agendamento_responsavel_id?: string | null;
+  solic_agendamento_responsavel_nome?: string | null;
   solic_nome?: string;
   solic_projeto?: string;
   solic_servico?: string;

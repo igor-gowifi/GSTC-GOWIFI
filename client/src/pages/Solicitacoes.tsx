@@ -20,7 +20,6 @@ import {
   isSolicitacaoAtrasada, solicitacaoOverdueStatus, solicitacaoSearchOptions,
 } from '@shared/solicitacaoFilters';
 import type { ExportFormat, ExportOptions } from '@shared/solicitacaoExport';
-import { supabaseAuth } from '@/services/supabase-auth';
 
 const ITEMS_PER_PAGE = 50;
 
@@ -177,15 +176,12 @@ export default function Solicitacoes() {
 
   async function handleExport(options: ExportOptions, applyFilters: boolean): Promise<'downloaded' | 'empty'> {
     if (!exportFormat) throw new Error('Formato de exportação inválido');
-    const { data: { session } } = await supabaseAuth.auth.getSession();
-    if (!session?.access_token) throw new Error('Sessão indisponível');
 
     const selection = applyFilters ? { ...requestFilters, searchTerm: debouncedSearchTerm } : { sortBy };
     const response = await fetch(`/api/solicitacoes/export.${exportFormat}`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${session.access_token}`,
       },
       body: JSON.stringify({ ...selection, ...options }),
     });

@@ -3,7 +3,7 @@ import express from "express";
 import { createServer } from "http";
 import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
-// OAuth Manus removido - usando apenas Supabase Auth
+import { registerAuthRoutes } from '../authRoutes';
 import { appRouter } from "../routers/index";
 import { exportSolicitacoes } from "../solicitacaoExportRoute";
 import { createContext } from "./context";
@@ -34,8 +34,8 @@ async function startServer() {
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
+  registerAuthRoutes(app);
   app.post("/api/solicitacoes/export.:format(csv|xlsx)", exportSolicitacoes);
-  // OAuth Manus removido - usando apenas Supabase Auth
   // tRPC API
   app.use(
     "/api/trpc",

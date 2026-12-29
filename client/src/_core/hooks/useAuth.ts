@@ -1,8 +1,8 @@
 import { getLoginUrl } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { clearAllCache } from "@/lib/cacheManager";
-import { TRPCClientError } from "@trpc/client";
-import { useCallback, useEffect, useMemo, useRef } from "react";
+import { signOutUser } from '@/services/auth';
+import { useEffect, useMemo, useRef } from "react";
 
 type UseAuthOptions = {
   redirectOnUnauthenticated?: boolean;
@@ -21,54 +21,17 @@ export function useAuth(options?: UseAuthOptions) {
     refetchOnWindowFocus: false,
   });
 
-  const logoutMutation = trpc.auth.logout.useMutation({
-    onSuccess: () => {
-      utils.auth.me.setData(undefined, null);
-    },
-  });
-
-  const logout = useCallback(async () => {
-    try {
-      console.log('[useAuth] Starting logout...');
-      await logoutMutation.mutateAsync();
-    } catch (error: unknown) {
-      if (
-        error instanceof TRPCClientError &&
-        error.data?.code === "UNAUTHORIZED"
-      ) {
-        return;
-      }
-      throw error;
-    } finally {
-      // CRITICAL: Clear ALL cached data immediately to prevent data leakage between users
-      console.log('[useAuth] Clearing all cache after logout');
-      clearAllCache();
-      utils.auth.me.setData(undefined, null);
-      previousUserRef.current = null;
-      hasInitializedRef.current = false;
-      // Also clear any localStorage that might have user data
-      try {
-        localStorage.removeItem('manus-runtime-user-info');
-      } catch (e) {
-        console.warn('[useAuth] Failed to clear localStorage:', e);
-      }
-      console.log('[useAuth] Logout complete - all cache cleared');
-    }
-  }, [logoutMutation, utils]);
-
   const state = useMemo(() => {
     return {
       user: meQuery.data ?? null,
-      loading: meQuery.isLoading || logoutMutation.isPending,
-      error: meQuery.error ?? logoutMutation.error ?? null,
+      loading: meQuery.isLoading,
+      error: meQuery.error ?? null,
       isAuthenticated: Boolean(meQuery.data),
     };
   }, [
     meQuery.data,
     meQuery.error,
     meQuery.isLoading,
-    logoutMutation.error,
-    logoutMutation.isPending,
   ]);
 
   // Invalidate all queries when user changes (different email or role)
@@ -98,7 +61,7 @@ export function useAuth(options?: UseAuthOptions) {
 
   useEffect(() => {
     if (!redirectOnUnauthenticated) return;
-    if (meQuery.isLoading || logoutMutation.isPending) return;
+    if (meQuery.isLoading) return;
     if (state.user) return;
     if (typeof window === "undefined") return;
     if (window.location.pathname === redirectPath) return;
@@ -107,7 +70,6 @@ export function useAuth(options?: UseAuthOptions) {
   }, [
     redirectOnUnauthenticated,
     redirectPath,
-    logoutMutation.isPending,
     meQuery.isLoading,
     state.user,
   ]);
@@ -115,6 +77,6 @@ export function useAuth(options?: UseAuthOptions) {
   return {
     ...state,
     refresh: () => meQuery.refetch(),
-    logout,
+    logout: () => signOutUser(),
   };
 }

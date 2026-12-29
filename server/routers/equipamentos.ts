@@ -1,3 +1,4 @@
+import { callData } from '../dataClient';
 import { protectedProcedure, router } from "../_core/trpc";
 import { z } from "zod";
 
@@ -17,26 +18,16 @@ export const equipamentosRouter = router({
       }))
       .mutation(async ({ input, ctx }) => {
         try {
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(
-            process.env.VITE_SUPABASE_URL || '',
-            process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-          );
-          const { data, error } = await supabase
-            .from('tecnicos_equipamentos_historico')
-            .insert({
+          return await callData('createEquipment', [{
               tecnico_id: input.tecnicoId,
               equipamento_nome: input.equipamentoNome,
-              equipamento_modelo: input.equipamentoModelo,
-              equipamento_id_estoque: input.equipamentoIdEstoque,
-              observacoes: input.observacoes,
+              equipamento_modelo: input.equipamentoModelo ?? null,
+              equipamento_id_estoque: input.equipamentoIdEstoque ?? null,
+              observacoes: input.observacoes ?? null,
               status: input.status || 'emprestado',
               data_saida: input.dataSaida ? new Date(input.dataSaida).toISOString() : new Date().toISOString(),
               data_devolucao: input.dataDevolucao ? new Date(input.dataDevolucao).toISOString() : null,
-            })
-            .select();
-          if (error) throw error;
-          return data?.[0] || null;
+          }]);
         } catch (error) {
           console.error('[tRPC] Error creating equipment history:', error);
           throw error;
@@ -50,21 +41,10 @@ export const equipamentosRouter = router({
       }))
       .mutation(async ({ input, ctx }) => {
         try {
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(
-            process.env.VITE_SUPABASE_URL || '',
-            process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-          );
-          const { data, error } = await supabase
-            .from('tecnicos_equipamentos_historico')
-            .update({
-              status: 'devolvido',
-              data_devolucao: input.dataDevolucao || new Date().toISOString(),
-            })
-            .eq('id', input.id)
-            .select();
-          if (error) throw error;
-          return data?.[0] || null;
+          return await callData('updateEquipment', [input.id, {
+            status: 'devolvido',
+            data_devolucao: input.dataDevolucao || new Date().toISOString(),
+          }]);
         } catch (error) {
           console.error('[tRPC] Error marking equipment as returned:', error);
           throw error;
@@ -85,11 +65,6 @@ export const equipamentosRouter = router({
       }))
       .mutation(async ({ input, ctx }) => {
         try {
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(
-            process.env.VITE_SUPABASE_URL || '',
-            process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-          );
           const updateData: any = {};
           if (input.equipamentoNome !== undefined) updateData.equipamento_nome = input.equipamentoNome;
           if (input.equipamentoModelo !== undefined) updateData.equipamento_modelo = input.equipamentoModelo;
@@ -99,13 +74,8 @@ export const equipamentosRouter = router({
           if (input.dataDevolucao !== undefined) updateData.data_devolucao = input.dataDevolucao;
           if (input.status !== undefined) updateData.status = input.status;
           if (input.tecnicoId !== undefined) updateData.tecnico_id = input.tecnicoId;
-          const { data, error } = await supabase
-            .from('tecnicos_equipamentos_historico')
-            .update(updateData)
-            .eq('id', input.id)
-            .select();
-          if (error) throw error;
-          return data?.[0] || null;
+          if (!Object.keys(updateData).length) return null;
+          return await callData('updateEquipment', [input.id, updateData]);
         } catch (error) {
           console.error('[tRPC] Error updating equipment:', error);
           throw error;
@@ -116,16 +86,7 @@ export const equipamentosRouter = router({
       .input(z.object({ id: z.string() }))
       .mutation(async ({ input, ctx }) => {
         try {
-          const { createClient } = await import('@supabase/supabase-js');
-          const supabase = createClient(
-            process.env.VITE_SUPABASE_URL || '',
-            process.env.SUPABASE_SERVICE_ROLE_KEY || ''
-          );
-          const { error } = await supabase
-            .from('tecnicos_equipamentos_historico')
-            .update({ equip_ativo: false })
-            .eq('id', input.id);
-          if (error) throw error;
+          await callData('deactivateEquipment', [input.id]);
           return { success: true };
         } catch (error) {
           console.error('[tRPC] Error deleting equipment:', error);

@@ -6,7 +6,6 @@ import { sdk } from './_core/sdk';
 import { generateSolicitacoesCsv } from './solicitacaoCsv';
 import { generateSolicitacoesExcel } from './solicitacaoExcel';
 import { assertSolicitacaoFilterAccess, iterateSolicitacoesForExport, solicitacaoExportInput } from './solicitacaoQueries';
-import { createSupabaseServerClient } from './supabaseUsers';
 
 export async function exportSolicitacoes(req: Request, res: Response) {
   res.setHeader('Cache-Control', 'no-store');
@@ -30,7 +29,7 @@ export async function exportSolicitacoes(req: Request, res: Response) {
 
   try {
     assertSolicitacaoFilterAccess(parsed.data, user.role);
-    const rows = iterateSolicitacoesForExport(createSupabaseServerClient(), parsed.data, controller.signal);
+    const rows = iterateSolicitacoesForExport(parsed.data, controller.signal);
     const excel = req.params.format === 'xlsx';
     const file = excel ? generateSolicitacoesExcel(rows) : generateSolicitacoesCsv(rows);
     try {

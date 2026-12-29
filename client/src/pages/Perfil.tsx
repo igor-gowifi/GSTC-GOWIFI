@@ -108,8 +108,8 @@ export default function Perfil() {
         return;
       }
 
-      if (formData.newPassword.length < 6) {
-        toast.error('A senha deve ter no mínimo 6 caracteres');
+      if (formData.newPassword.length < 8) {
+        toast.error('A senha deve ter no mínimo 8 caracteres');
         return;
       }
     }
@@ -119,6 +119,7 @@ export default function Perfil() {
       await updateMutation.mutateAsync({
         name: formData.name,
         password: formData.newPassword || undefined,
+        currentPassword: formData.newPassword ? formData.currentPassword : undefined,
       });
     } finally {
       setIsSaving(false);
@@ -292,7 +293,7 @@ export default function Perfil() {
                     />
                   </div>
                   <p className="text-xs text-gray-500">
-                    Mínimo 6 caracteres
+                    Mínimo 8 caracteres
                   </p>
                 </div>
 

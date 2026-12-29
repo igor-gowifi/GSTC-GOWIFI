@@ -19,19 +19,19 @@ export function DataProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    // TODO: Load tecnicos from Supabase API via tRPC
-    console.log('ℹ️ DataContext initialized - loading from Supabase API');
+    // TODO: Load tecnicos from API do DEV via tRPC
+    console.log('ℹ️ DataContext initialized - loading from API do DEV');
     setLoading(false);
   }, []);
 
   const refreshTecnicos = () => {
-    // TODO: Implement refresh from Supabase API
-    console.log('Refreshing técnicos from Supabase API');
+    // TODO: Implement refresh from API do DEV
+    console.log('Refreshing técnicos from API do DEV');
   };
 
   const refreshSolicitacoes = () => {
-    // TODO: Implement refresh from Supabase API
-    console.log('Refreshing solicitações from Supabase API');
+    // TODO: Implement refresh from API do DEV
+    console.log('Refreshing solicitações from API do DEV');
   };
 
   return (

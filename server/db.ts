@@ -1,46 +1,11 @@
-import { ENV } from './_core/env';
+import { callData } from './dataClient';
 
-// Database functions now use Supabase exclusively
-// MySQL/Drizzle dependency removed to align with user requirement
-
-async function getSupabaseClient() {
-  const { createClient } = await import("@supabase/supabase-js");
-  return createClient(
-    process.env.SUPABASE_URL || "",
-    process.env.SUPABASE_SERVICE_ROLE_KEY || ""
-  );
+export async function insertAuditLog(log: Record<string, any>) {
+  await callData('insertAudit', [log]);
 }
 
-export async function insertAuditLog(log: any): Promise<void> {
-  try {
-    const supabase = await getSupabaseClient();
-    const { error } = await supabase.from('audit_logs').insert([log]);
-    if (error) {
-      console.error("[Supabase] Failed to insert audit log:", error);
-    }
-  } catch (error) {
-    console.error("[Supabase] Error in insertAuditLog:", error);
-  }
-}
-
-export async function getAuditLogs(limit: number = 1000) {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from('audit_logs')
-      .select('*')
-      .order('timestamp', { ascending: false })
-      .limit(limit);
-    
-    if (error) {
-      console.error("[Supabase] Failed to get audit logs:", error);
-      return [];
-    }
-    return data || [];
-  } catch (error) {
-    console.error("[Supabase] Error in getAuditLogs:", error);
-    return [];
-  }
+export async function getAuditLogs(limit = 1000): Promise<Record<string, any>[]> {
+  return callData('auditLogs', [limit]);
 }
 
 // Function to calculate distance between two coordinates (Haversine formula)
@@ -57,29 +22,34 @@ function calcularDistancia(lat1: number, lon1: number, lat2: number, lon2: numbe
 }
 
 // Find 10 nearest technicians by distance
+export interface TechnicianRow {
+  id: string;
+  tec_nome: string;
+  tec_telefone: string;
+  tec_empresa_parceira: string;
+  tec_avaliacao: number;
+  tec_rua: string;
+  tec_numero: string;
+  tec_bairro: string;
+  tec_cidade: string;
+  tec_uf: string;
+  tec_latitude: number;
+  tec_longitude: number;
+  [key: string]: any;
+}
+
 export async function findNearestTecnicos(latitude: number, longitude: number, limit: number = 10, sortBy: 'distance' | 'rating' = 'distance') {
   try {
-    const supabase = await getSupabaseClient();
-
-    const { data: tecnicos, error } = await supabase
-      .from("tecnicos")
-      .select("*")
-      .eq("tec_ativo", true);
-
-    if (error) {
-      console.error("Error fetching technicians:", error);
-      return [];
-    }
-
+    const tecnicos = await callData('technicians', []);
     if (!tecnicos || tecnicos.length === 0) {
       return [];
     }
 
     // Calculate distance for each technician
     const tecnicosComDistancia = tecnicos
-      .map((tec: any) => {
-        const tecLat = parseFloat(tec.tec_latitude) || 0;
-        const tecLon = parseFloat(tec.tec_longitude) || 0;
+      .map(tec => {
+        const tecLat = Number(tec.tec_latitude) || 0;
+        const tecLon = Number(tec.tec_longitude) || 0;
         
         if (tecLat === 0 || tecLon === 0) {
           return null;
@@ -93,7 +63,7 @@ export async function findNearestTecnicos(latitude: number, longitude: number, l
           distancia,
         };
       })
-      .filter((tec: any) => tec !== null)
+      .filter(tec => tec !== null)
       .sort((a: any, b: any) => {
         if (sortBy === 'rating') {
           const ratingA = parseFloat(a.tec_avaliacao) || 0;
@@ -194,128 +164,15 @@ export function calcularAvaliacaoMedia(
 }
 
 export async function getEquipamentoHistoricoByTecnico(tecnicoId: string) {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from("tecnicos_equipamentos_historico")
-      .select("*")
-      .eq("tecnico_id", tecnicoId)
-      .eq('equip_ativo', 'true')
-      .order("data_saida", { ascending: false });
-
-    if (error) return [];
-    return data || [];
-  } catch (error) {
-    return [];
-  }
+  return callData('equipmentByTechnician', [tecnicoId]);
 }
 
-export async function getAllEquipamentoHistorico() {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from("tecnicos_equipamentos_historico")
-      .select(`
-        *,
-        tecnicos:tecnico_id (
-          id,
-          tec_nome,
-          tec_telefone,
-          tec_cpf
-        )
-      `)
-      .eq('equip_ativo', 'true')
-      .order("data_saida", { ascending: false });
-
-    if (error) return [];
-    return data || [];
-  } catch (error) {
-    return [];
-  }
-}
-
-export async function createEquipamentoHistorico(
-  tecnicoId: string,
-  equipamentoNome: string,
-  equipamentoMarca?: string,
-  equipamentoModelo?: string,
-  equipamentoIdEstoque?: string,
-  equipamentoDescricao?: string,
-  observacoes?: string,
-  criadoPor?: string
-) {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from("tecnicos_equipamentos_historico")
-      .insert([
-        {
-          tecnico_id: tecnicoId,
-          equipamento_nome: equipamentoNome,
-          equipamento_marca: equipamentoMarca,
-          equipamento_modelo: equipamentoModelo,
-          equipamento_id_estoque: equipamentoIdEstoque,
-          equipamento_descricao: equipamentoDescricao,
-          status: "emprestado",
-          observacoes,
-          criado_por: criadoPor,
-        },
-      ])
-      .select();
-
-    if (error) throw error;
-    return data?.[0] || null;
-  } catch (error) {
-    throw error;
-  }
-}
-
-export async function updateEquipamentoStatusDevolvido(
-  equipamentoHistoricoId: string,
-  atualizadoPor?: string
-) {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from("tecnicos_equipamentos_historico")
-      .update({
-        status: "devolvido",
-        data_devolucao: new Date().toISOString(),
-        atualizado_por: atualizadoPor,
-      })
-      .eq("id", equipamentoHistoricoId)
-      .select();
-
-    if (error) throw error;
-    return data?.[0] || null;
-  } catch (error) {
-    throw error;
-  }
+export async function getAllEquipamentoHistorico(status?: string) {
+  return callData('equipmentHistory', [status]);
 }
 
 export async function getEquipamentoHistoricoByStatus(status: "emprestado" | "devolvido" | "usado_em_cliente") {
-  try {
-    const supabase = await getSupabaseClient();
-    const { data, error } = await supabase
-      .from("tecnicos_equipamentos_historico")
-      .select(`
-        *,
-        tecnicos:tecnico_id (
-          id,
-          tec_nome,
-          tec_telefone,
-          tec_cpf
-        )
-      `)
-      .eq("status", status)
-      .eq('equip_ativo', 'true')
-      .order("data_saida", { ascending: false });
-
-    if (error) return [];
-    return data || [];
-  } catch (error) {
-    return [];
-  }
+  return getAllEquipamentoHistorico(status);
 }
 
 export async function getAuditLogsByRole(userRole: string, limit: number = 1000) {

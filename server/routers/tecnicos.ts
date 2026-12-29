@@ -1,3 +1,4 @@
+import { callData } from '../dataClient';
 import { protectedProcedure, router } from "../_core/trpc";
 import { z } from "zod";
 import { geocodeAddress } from "../db";
@@ -6,25 +7,8 @@ import { logAuditEvent } from "../auditHelper";
 export const tecnicosRouter = router({
   list: protectedProcedure.query(async ({ ctx }) => {
     try {
-      const { createClient } = await import('@supabase/supabase-js');
-      const supabase = createClient(
-        process.env.SUPABASE_URL!,
-        process.env.SUPABASE_SERVICE_ROLE_KEY!
-      );
-
       // Get all active technicians (tec_ativo = true)
-      const { data, error } = await supabase
-        .from('tecnicos')
-        .select('*')
-        .eq('tec_ativo', true)
-        .order('tec_data_criacao', { ascending: false });
-
-      if (error) {
-        console.error('Erro ao listar tecnicos:', error);
-        throw new Error(error.message);
-      }
-
-      return data || [];
+      return await callData('technicians', []);
     } catch (error) {
       console.error('Erro ao listar tecnicos:', error);
       throw error;
@@ -41,26 +25,9 @@ export const tecnicosRouter = router({
     )
     .query(async ({ input }) => {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
         // Busca todos os técnicos ativos
-        const { data: tecnicos, error } = await supabase
-          .from('tecnicos')
-          .select('*')
-          .eq('tec_ativo', true);
+        const tecnicos = await callData('technicians', []);
 
-        if (error) {
-          console.error('Erro ao buscar técnicos próximos:', error);
-          throw new Error(error.message);
-        }
-
-        if (!tecnicos || tecnicos.length === 0) return [];
-
-        // Função Haversine para calcular distância em Km
         const calcularDistancia = (lat1: number, lon1: number, lat2: number, lon2: number) => {
           const R = 6371; // Raio da Terra em km
           const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -139,12 +106,6 @@ export const tecnicosRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
         // Use the average evaluation provided by frontend
         const avaliacaoMedia = input.tec_avaliacao || 0;
 
@@ -174,22 +135,14 @@ export const tecnicosRouter = router({
         // Remove lat/long from input as they're not table columns
         const { lat: _, long: __, ...cleanInput } = input as any;
         
-        const { data, error } = await supabase
-          .from('tecnicos')
-          .insert([{
-            ...cleanInput,
+        const tecnico = await callData('createTechnician', [{
+            ...Object.fromEntries(Object.entries(cleanInput).filter(([, value]) => value !== undefined)),
             tec_avaliacao: avaliacaoMedia,
-            tec_latitude: lat,
-            tec_longitude: long,
-            tec_criado_por: ctx.user?.email,
-            tec_atualizado_por: ctx.user?.email,
-          }])
-          .select();
-
-        if (error) {
-          console.error('Erro ao criar tecnico:', error);
-          throw new Error(error.message);
-        }
+            tec_latitude: lat ?? null,
+            tec_longitude: long ?? null,
+            tec_criado_por: ctx.user.email,
+            tec_atualizado_por: ctx.user.email,
+        }]);
 
         // Log to audit
         await logAuditEvent({
@@ -198,11 +151,11 @@ export const tecnicosRouter = router({
           acao: 'create',
           descricao: `Técnico criado: ${input.tec_nome}`,
           tipoDocumento: 'tecnico',
-          idDocumento: data?.[0]?.id || 'unknown',
-          dadosDepois: data?.[0],
+          idDocumento: tecnico?.id || 'unknown',
+          dadosDepois: tecnico,
         });
         
-        return data?.[0];
+        return tecnico;
       } catch (error) {
         console.error('Erro ao criar tecnico:', error);
         throw error;
@@ -240,12 +193,6 @@ export const tecnicosRouter = router({
     )
     .mutation(async ({ input, ctx }) => {
       try {
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
-
         const { id, ...updateData } = input;
 
         // Use the average evaluation provided by frontend (if provided)
@@ -276,7 +223,7 @@ export const tecnicosRouter = router({
 
         // Remove lat/long from updateData but KEEP address fields and individual evaluation fields
         const { lat: _, long: __, tec_avaliacao_pontualidade, tec_avaliacao_ferramentas, tec_avaliacao_produtividade, tec_avaliacao_conhecimento, tec_avaliacao_flexibilidade, ...cleanUpdateData } = updateData;
-        const updatePayload: any = cleanUpdateData;
+        const updatePayload: any = Object.fromEntries(Object.entries(cleanUpdateData).filter(([, value]) => value !== undefined));
         
         // Ensure address fields are included in payload
         if (updateData.tec_rua !== undefined) updatePayload.tec_rua = updateData.tec_rua;
@@ -297,21 +244,12 @@ export const tecnicosRouter = router({
         // Average evaluation will be calculated by the database trigger
         if (avaliacaoMedia !== undefined) updatePayload.tec_avaliacao = avaliacaoMedia;
         
-        updatePayload.tec_latitude = lat;
-        updatePayload.tec_longitude = long;
+        if (lat !== undefined) updatePayload.tec_latitude = lat;
+        if (long !== undefined) updatePayload.tec_longitude = long;
         updatePayload.tec_atualizado_por = ctx.user?.email;
         updatePayload.tec_data_atualizacao = new Date().toISOString();
         
-        const { data, error } = await supabase
-          .from('tecnicos')
-          .update(updatePayload)
-          .eq('id', id)
-          .select();
-
-        if (error) {
-          console.error('Erro ao atualizar tecnico:', error);
-          throw new Error(error.message);
-        }
+        const tecnico = await callData('updateTechnician', [id, updatePayload]);
 
         // Log to audit
         await logAuditEvent({
@@ -321,10 +259,10 @@ export const tecnicosRouter = router({
           descricao: `Técnico atualizado: ${updateData.tec_nome || 'ID: ' + id}`,
           tipoDocumento: 'tecnico',
           idDocumento: id,
-          dadosDepois: data?.[0],
+          dadosDepois: tecnico,
         });
         
-        return data?.[0];
+        return tecnico;
       } catch (error) {
         console.error('Erro ao atualizar tecnico:', error);
         throw error;
@@ -336,23 +274,9 @@ export const tecnicosRouter = router({
     .mutation(async ({ input, ctx }) => {
       try {
         console.log('[TECNICO DELETE] Starting delete for ID:', input.id);
-        const { createClient } = await import('@supabase/supabase-js');
-        const supabase = createClient(
-          process.env.SUPABASE_URL!,
-          process.env.SUPABASE_SERVICE_ROLE_KEY!
-        );
 
         // Soft delete: set tec_ativo = false
-        const { error: updateError } = await supabase
-          .from('tecnicos')
-          .update({ tec_ativo: false })
-          .eq('id', input.id);
-
-        if (updateError) {
-          console.error('[TECNICO DELETE] Error updating tec_ativo:', updateError);
-          throw new Error(updateError.message);
-        }
-
+        await callData('deactivateTechnician', [input.id]);
         console.log('[TECNICO DELETE] Delete completed successfully for ID:', input.id);
         return { success: true };
       } catch (error) {
