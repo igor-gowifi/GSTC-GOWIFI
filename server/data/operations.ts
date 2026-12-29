@@ -1,5 +1,6 @@
 import { sql, type Transaction } from './postgres';
 import { readPage } from './pages';
+import { getSolicitacaoCalendarDate, isSolicitacaoAtrasada, overdueCreationLimit } from '../../shared/solicitacaoFilters';
 import type { Solicitacao } from '../filterCoordinator';
 import type { TechnicianRow } from '../db';
 import type { UnifiSiteProfile } from '../routers/unifi';
@@ -11,8 +12,22 @@ function profileRow(profile: ProfileInput) {
   return { ...profile, activeFields: sql.json(profile.activeFields), ssids: sql.json(profile.ssids) };
 }
 
+async function overdueOrders(userId: string, db: typeof sql = sql) {
+  const rows = await db<Pick<Solicitacao, 'id' | 'solic_nome' | 'solic_status' | 'solic_data_atividade'>[]>`
+    SELECT id, solic_nome, solic_status, solic_data_atividade
+    FROM public.solicitacoes
+    WHERE solic_ativo AND solic_atribuido_a = ${userId}
+    ORDER BY solic_data_atividade ASC NULLS LAST, id
+  `;
+  const today = getSolicitacaoCalendarDate();
+  return rows.filter(row => isSolicitacaoAtrasada(row.solic_status, row.solic_data_atividade, today));
+}
+
 export const operations = {
   readPage,
+  async overdueOrders(userId: string) {
+    return overdueOrders(userId);
+  },
   async checkColumns(columns: string[]) {
     await sql`SELECT ${sql(columns)} FROM public.solicitacoes LIMIT 0`;
   },
@@ -33,6 +48,12 @@ export const operations = {
   async createOrder(row: Row) {
     return sql.begin(async transaction => {
       const tx = transaction as unknown as Transaction;
+      // Serialize the check and insert for this responsible user only.
+      await tx`SELECT pg_advisory_xact_lock(hashtextextended(${row.solic_atribuido_a}::text, 0))`;
+      const overdue = await overdueOrders(row.solic_atribuido_a, transaction as unknown as typeof sql);
+      if (overdue.length >= overdueCreationLimit) {
+        throw Object.assign(new Error('Limite de solicitações atrasadas atingido.'), { code: 'OVERDUE_LIMIT' });
+      }
       const users = [row.solic_atribuido_a];
       if (row.solic_agendamento_responsavel_id && row.solic_agendamento_responsavel_id !== users[0]) {
         users.push(row.solic_agendamento_responsavel_id);

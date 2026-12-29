@@ -88,7 +88,7 @@ interface UnifiedFilterPanelProps {
     dataConclusaoEnd?: string;
   };
   onFilterChange: (filters: any) => void;
-  onClearFilters?: () => void;
+  onClearFilters: () => void;
   hasResponsibilityFilters?: boolean;
   onExport?: () => void;
   onExportCsv?: () => void;
@@ -158,36 +158,6 @@ export function UnifiedFilterPanel({
     });
   };
 
-  const handleClearFilters = () => {
-    if (onClearFilters) {
-      onClearFilters();
-      return;
-    }
-    onFilterChange({
-      searchTerm: '',
-      status: '',
-      projeto: '',
-      servico: '',
-      cidade: '',
-      uf: '',
-      empresaParceira: '',
-      dia: '',
-      semana: '',
-      mes: '',
-      ano: '',
-      sortBy: '',
-      dataCriacao: '',
-      dataAtividade: '',
-      dataConclusao: '',
-      dataCriacaoStart: '',
-      dataCriacaoEnd: '',
-      dataAtividadeStart: '',
-      dataAtividadeEnd: '',
-      dataConclusaoStart: '',
-      dataConclusaoEnd: '',
-    });
-  };
-
   const hasActiveFilters = hasResponsibilityFilters || Object.values(filters).some(Boolean);
 
   return (
@@ -195,12 +165,21 @@ export function UnifiedFilterPanel({
       <Card className={cn('bg-background border border-border flex flex-col', scrollableSidebar ? 'w-full max-h-[calc(100dvh_-_3rem)]' : 'w-80 h-full')}>
         <div className="p-4 border-b border-border flex shrink-0 items-center justify-between">
           <h3 className="font-semibold text-foreground">Filtros</h3>
-          <button
-            onClick={() => setIsExpanded(!isExpanded)}
-            className="text-foreground/60 hover:text-foreground"
-          >
-            {isExpanded ? '−' : '+'}
-          </button>
+          <div className="flex items-center gap-2">
+            <Button type="button" variant="outline" size="sm" onClick={onClearFilters} disabled={!hasActiveFilters}>
+              <X className="w-4 h-4" />
+              Limpar filtros
+            </Button>
+            <button
+              type="button"
+              aria-expanded={isExpanded}
+              aria-label={isExpanded ? 'Recolher filtros' : 'Expandir filtros'}
+              onClick={() => setIsExpanded(!isExpanded)}
+              className="text-foreground/60 hover:text-foreground px-1"
+            >
+              {isExpanded ? '−' : '+'}
+            </button>
+          </div>
         </div>
 
         {isExpanded && (
@@ -359,35 +338,25 @@ export function UnifiedFilterPanel({
               </Select>
             </div>
 
-            {/* Botões */}
-            <div className="pt-4 border-t border-border space-y-2">
-              {hasActiveFilters && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={handleClearFilters}
-                  className="w-full"
-                >
-                  <X className="w-4 h-4 mr-2" />
-                  Limpar Filtros
-                </Button>
-              )}
-              {onExportCsv && (
-                <Button type="button" size="sm" onClick={onExportCsv} className="w-full">
-                  Exportar CSV
-                </Button>
-              )}
-              {showExportButton && onExport && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={onExport}
-                  className="w-full"
-                >
-                  {onExportCsv ? 'Exportar Excel' : 'Exportar'}
-                </Button>
-              )}
-            </div>
+            {(onExportCsv || (showExportButton && onExport)) && (
+              <div className="pt-4 border-t border-border space-y-2">
+                {onExportCsv && (
+                  <Button type="button" size="sm" onClick={onExportCsv} className="w-full">
+                    Exportar CSV
+                  </Button>
+                )}
+                {showExportButton && onExport && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={onExport}
+                    className="w-full"
+                  >
+                    {onExportCsv ? 'Exportar Excel' : 'Exportar'}
+                  </Button>
+                )}
+              </div>
+            )}
           </div>
         )}
       </Card>

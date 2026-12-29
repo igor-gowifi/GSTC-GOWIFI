@@ -3,6 +3,7 @@
  * All filters (dia, semana, mês, ano) use the date field selected in sortBy
  */
 
+import { getSolicitacaoCalendarDate } from '../shared/solicitacaoFilters';
 export { getDateFieldFromSortBy, getDateFieldDisplayName, type DateFieldType } from '../shared/solicitacaoFilters';
 
 /**
@@ -12,7 +13,7 @@ export function isDateInDay(
   date: Date,
   dayType: 'hoje' | 'ontem' | 'amanha'
 ): boolean {
-  const hoje = new Date();
+  const hoje = new Date(`${getSolicitacaoCalendarDate()}T00:00:00`);
   const dateToCheck = new Date(date);
   
   const diaAtual = hoje.getDate();

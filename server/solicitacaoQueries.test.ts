@@ -104,16 +104,36 @@ describe('Consulta da exportação de solicitações', () => {
       { id: 6, solic_status: 'Pendente', solic_data_atividade: '2026-12-30' },
       { id: 7, solic_status: 'Agendado', solic_data_atividade: null },
       { id: 8, solic_status: 'Atrasado' },
+      { id: 9, solic_status: 'Pendente', solic_data_atividade: '2026-12-31' },
+      { id: 10, solic_status: 'Pendente', solic_data_atividade: null },
+      { id: 11, solic_status: 'Pendente', solic_data_atividade: '2027-01-02' },
     ]);
     const filters = { status: 'Atrasado' };
     const listedBeforeMidnight = await listSolicitacoesByFilters(filters);
-    expect(listedBeforeMidnight.map(row => row.id)).toEqual([1, 8]);
+    expect(listedBeforeMidnight.map(row => row.id)).toEqual([1, 6, 8]);
 
     vi.setSystemTime(new Date('2027-01-01T03:00:00Z'));
     const listed = await listSolicitacoesByFilters(filters);
-    expect(listed.map(row => row.id)).toEqual([1, 2, 8]);
+    expect(listed.map(row => row.id)).toEqual([1, 2, 6, 8, 9]);
+    const pendentes = await listSolicitacoesByFilters({ status: 'Pendente' });
+    const agendadas = await listSolicitacoesByFilters({ status: 'Agendado' });
+    expect(pendentes.map(row => row.id)).toEqual([10, 11]);
+    expect(agendadas.map(row => row.id)).toEqual([3, 7]);
     await expect(collect(iterateSolicitacoesForExport({ ...filters, scope: 'filtered' })))
       .resolves.toEqual(listed);
+  });
+
+  it('combina semana, mês e ano pela data selecionada no calendário de São Paulo', async () => {
+    vi.setSystemTime(new Date('2027-02-01T02:59:59Z'));
+    queryForRows([
+      { id: 1, solic_data_criacao: '2027-01-25', solic_data_atividade: '2027-02-01' },
+      { id: 2, solic_data_criacao: '2027-01-24', solic_data_atividade: '2027-01-31' },
+    ]);
+    const filters = { semana: 'esta-semana', mes: '1', ano: '2027' } as const;
+    const criacao = await listSolicitacoesByFilters({ ...filters, sortBy: 'data-criacao' });
+    const atividade = await listSolicitacoesByFilters({ ...filters, sortBy: 'data-atividade' });
+    expect(criacao.map(row => row.id)).toEqual([1]);
+    expect(atividade.map(row => row.id)).toEqual([2]);
   });
 
   it('combina os filtros da tela com o período de um dia em uma única consulta', async () => {

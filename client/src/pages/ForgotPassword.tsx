@@ -1,15 +1,15 @@
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { AuthLayout } from '@/components/AuthLayout';
 
 export default function ForgotPassword() {
   return (
-    <div className="min-h-screen grid place-items-center p-4 bg-blue-600">
-      <Card className="w-full max-w-md">
-        <CardHeader><CardTitle>Recuperar senha</CardTitle></CardHeader>
-        <CardContent className="space-y-4">
-          <p>Solicite a um Admin Master um link de redefinição para sua conta do DEV. O link vale por 30 minutos e pode ser usado uma vez.</p>
-          <a href="/login" className="text-blue-700 underline">Voltar ao login</a>
-        </CardContent>
-      </Card>
-    </div>
+    <AuthLayout title="Recuperar senha">
+      <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
+        Solicite a um <strong className="font-semibold text-foreground">Admin Master</strong> um link de redefinição para sua conta do DEV.
+        O link vale por 30 minutos e pode ser usado uma vez.
+      </p>
+      <a href="/login" className="mt-8 block text-center text-sm underline underline-offset-4 hover:text-teal-700 dark:hover:text-teal-300">
+        Voltar ao login
+      </a>
+    </AuthLayout>
   );
 }

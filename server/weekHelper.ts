@@ -1,3 +1,5 @@
+import { getSolicitacaoCalendarDate } from '../shared/solicitacaoFilters';
+
 /**
  * Helper functions for week-based filtering
  * Supports: current week, next week, last week, and week 1-4 of month
@@ -59,7 +61,7 @@ export function getISOWeekNumber(date: Date): number {
  * Get the start and end dates of the current week (Monday-Sunday)
  */
 export function getCurrentWeekRange(): WeekRange {
-  const today = new Date();
+  const today = new Date(`${getSolicitacaoCalendarDate()}T00:00:00`);
   const dayOfWeek = today.getDay(); // 0 = Sunday, 1 = Monday, etc.
   
   // Calculate Monday of current week
@@ -112,7 +114,7 @@ export function getWeekRange(
   month?: number,
   year?: number
 ): WeekRange {
-  const now = new Date();
+  const now = new Date(`${getSolicitacaoCalendarDate()}T00:00:00`);
   const currentMonth = month || now.getMonth() + 1;
   const currentYear = year || now.getFullYear();
   

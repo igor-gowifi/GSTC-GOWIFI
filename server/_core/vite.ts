@@ -7,10 +7,13 @@ import { createServer as createViteServer } from "vite";
 import viteConfig from "../../vite.config";
 
 export async function setupVite(app: Express, server: Server) {
+  const projectRoot = path.dirname(viteConfig.root);
+  const browserRoots = [viteConfig.root, path.join(projectRoot, "shared"), path.join(projectRoot, "node_modules")];
   const serverOptions = {
     middlewareMode: true,
     hmr: { server },
-    allowedHosts: true as const,
+    allowedHosts: ["gestaocampo-gowifi.sytes.net"],
+    fs: { strict: true, allow: browserRoots },
   };
 
   const vite = await createViteServer({
@@ -21,24 +24,33 @@ export async function setupVite(app: Express, server: Server) {
   });
 
   // Reject requests for server files before Vite can broadcast a load error over HMR.
-  const projectRoot = path.dirname(vite.config.root);
-  const browserRoots = [vite.config.root, path.join(projectRoot, "shared"), path.join(projectRoot, "node_modules")];
   app.use((req, res, next) => {
     let requestPath: string;
     try {
-      requestPath = path.posix.normalize(decodeURIComponent(req.path));
+      requestPath = decodeURIComponent(req.path);
     } catch {
       return res.sendStatus(400);
     }
-    if (/^\/vite\.config\.[cm]?[jt]s$/i.test(requestPath)) return res.sendStatus(404);
+    // Vite receives the original URL. Reject ambiguous paths instead of checking a different, normalized one.
+    if (requestPath.includes("\\") || requestPath.includes("\0") || path.posix.normalize(requestPath) !== requestPath) {
+      return res.sendStatus(400);
+    }
+    if (/(?:^|\/)\.env(?:\.|\/|$)/i.test(requestPath) || /^\/vite\.config\.[cm]?[jt]s$/i.test(requestPath)) {
+      return res.sendStatus(404);
+    }
     if (requestPath.startsWith("/@fs/")) {
       const file = path.resolve("/", requestPath.slice("/@fs/".length));
       if (!browserRoots.some(root => file.startsWith(root + path.sep))) return res.sendStatus(404);
+    } else if (!/^\/(?:src\/|@vite\/|@id\/|@react-refresh$|node_modules\/|favicon_gowifi\.ico$|GOWifi_Final-02\.png$|index\.html$)/.test(requestPath)) {
+      // Only application navigation should reach the HTML fallback.
+      if (requestPath !== "/" && (!req.accepts("html") || requestPath.includes(".") || requestPath.startsWith("/@"))) {
+        return res.sendStatus(404);
+      }
+      return next();
     }
-    next();
+    return vite.middlewares(req, res, next);
   });
 
-  app.use(vite.middlewares);
   app.use("*", async (req, res, next) => {
     const url = req.originalUrl;
 

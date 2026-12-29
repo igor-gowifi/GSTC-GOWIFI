@@ -83,24 +83,21 @@ export default function DetalheSolicitacao() {
 
   // Salva as alterações do técnico no banco de dados
   const handleSaveTecnico = async () => {
-  try {
-    toast.loading('Atualizando técnico...');
-    await updateTecnicoMutation.mutateAsync(tecnicoFormData);
+    const toastId = toast.loading('Atualizando técnico...');
+    try {
+      await updateTecnicoMutation.mutateAsync(tecnicoFormData);
 
-    // Revalida as buscas de técnicos e da solicitação na hora
-    await utils.tecnicos.invalidate();
-    await utils.solicitacoes.invalidate();
+      // Revalida as buscas de técnicos e da solicitação na hora
+      await utils.tecnicos.invalidate();
+      await utils.solicitacoes.invalidate();
 
-    toast.dismiss();
-    toast.success('Dados do técnico atualizados com sucesso!');
-    setShowEditTecnicoModal(false);
-  } catch (error) {
-    toast.dismiss();
-    console.error('Erro ao atualizar técnico:', error);
-    toast.error('Erro ao atualizar dados do técnico');
-  }
-};
-
+      toast.success('Dados do técnico atualizados com sucesso!', { id: toastId });
+      setShowEditTecnicoModal(false);
+    } catch (error) {
+      console.error('Erro ao atualizar técnico:', error);
+      toast.error('Erro ao atualizar dados do técnico', { id: toastId });
+    }
+  };
 
   const tecnicoAssociado = useMemo(() => {
     if (!formData.solic_tecnico_id) return null;
@@ -171,8 +168,8 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
   const updateMutation = trpc.solicitacoes.update.useMutation();
 
   const handleSave = async () => {
+    const toastId = toast.loading('Salvando alterações...');
     try {
-      toast.loading('Salvando alterações...');
       const updatePayload: any = { id: pathId! };
       
       if (formData.solic_nome) updatePayload.nomeAtividade = formData.solic_nome;
@@ -231,10 +228,10 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
       
       await updateMutation.mutateAsync(updatePayload);
       void utils.solicitacoes.invalidate();
-      toast.success('Solicitação atualizada com sucesso!');
+      toast.success('Solicitação atualizada com sucesso!', { id: toastId });
       setIsEditMode(false);
     } catch (error) {
-      toast.error('Erro ao salvar solicitação');
+      toast.error('Erro ao salvar solicitação', { id: toastId });
     }
   };
 
@@ -263,15 +260,16 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
   };
 
   const handleDelete = async () => {
-    if (!confirm('Tem certeza que deseja deletar esta solicitacao?')) return;
+    if (!solicitacao || !confirm('Tem certeza que deseja deletar esta solicitação?')) return;
+    const toastId = toast.loading('Deletando solicitação...');
     try {
-      toast.loading('Deletando solicitacao...');
-      await deleteMutation.mutateAsync({ id: String(formData.id) });
-      toast.success('Solicitacao deletada com sucesso!');
+      await deleteMutation.mutateAsync({ id: String(solicitacao.id) });
+      void utils.solicitacoes.invalidate();
+      toast.success('Solicitação deletada com sucesso!', { id: toastId });
       setLocation('/solicitacoes');
     } catch (error) {
-      console.error('Erro ao deletar solicitacao:', error);
-      toast.error('Erro ao deletar solicitacao');
+      console.error('Erro ao deletar solicitação:', error);
+      toast.error('Erro ao deletar solicitação', { id: toastId });
     }
   };
 
@@ -375,6 +373,7 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
                   variant="default"
                   size="sm"
                   onClick={handleEditToggle}
+                  disabled={updateMutation.isPending || deleteMutation.isPending}
                   className="flex items-center gap-2"
                 >
                   <Save className="w-4 h-4" />
@@ -395,6 +394,7 @@ Técnico: ${tecnicoAssociado?.tec_nome || 'N/A'}`;
               variant="destructive"
               size="sm"
               onClick={handleDelete}
+              disabled={deleteMutation.isPending || updateMutation.isPending}
               className="flex items-center gap-2"
             >
               <Trash2 className="w-4 h-4" />

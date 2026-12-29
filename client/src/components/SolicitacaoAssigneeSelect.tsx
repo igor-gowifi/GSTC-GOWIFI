@@ -121,6 +121,7 @@ export function ResponsavelSolicitacao({
 }: ResponsavelSolicitacaoProps) {
   const utils = trpc.useUtils();
   const refreshSolicitacao = () => Promise.all([
+    utils.solicitacoes.myOverdue.invalidate(),
     utils.solicitacoes.filter.invalidate(),
     utils.solicitacoes.list.invalidate(),
     utils.solicitacoes.getById.invalidate({ id }),

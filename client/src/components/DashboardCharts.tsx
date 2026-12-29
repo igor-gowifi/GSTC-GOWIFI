@@ -2,12 +2,16 @@ import { useState, type ComponentProps } from 'react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ChartContainer, ChartTooltip, ChartTooltipContent } from '@/components/ui/chart';
 import { BarChart, Bar, Rectangle, Text, PieChart, Pie, Cell, Sector, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, type PieLabelRenderProps } from 'recharts';
-import { getSolicitacaoStatusKey, getSolicitacaoStatusLabel } from '@shared/solicitacaoFilters';
+import {
+  getDateFieldDisplayName, getDateFieldFromSortBy, getSolicitacaoCalendarDate,
+  getSolicitacaoDisplayStatusKey, getSolicitacaoStatusKey, getSolicitacaoStatusLabel,
+} from '@shared/solicitacaoFilters';
 
 interface Solicitacao {
   solic_id?: string;
   solic_status?: string | null;
   solic_data_criacao?: string;
+  solic_data_atividade?: string;
   solic_data_conclusao?: string;
   solic_projeto?: string;
   [key: string]: any;
@@ -16,13 +20,15 @@ interface Solicitacao {
 interface DashboardChartsProps {
   solicitacoes: Solicitacao[];
   isLoading?: boolean;
+  filtered?: boolean;
   sortBy?: 'data-criacao' | 'data-atividade' | 'data-conclusao';
 }
 
-// Status colors: Agendado (blue), Concluído (green), Pendente (yellow), Improdutivo (red)
 const getStatusColor = (status: string): string => {
   const normalizedStatus = getSolicitacaoStatusKey(status);
   switch (normalizedStatus) {
+    case 'atrasado':
+      return '#dc2626';
     case 'agendado':
       return '#3b82f6'; // Blue
     case 'concluído':
@@ -69,8 +75,10 @@ function StatusDistributionChart({ solicitacoes }: { solicitacoes: Solicitacao[]
   const [selectedStatusName, setSelectedStatusName] = useState<string>();
 
   // Calculate status distribution
+  const today = getSolicitacaoCalendarDate();
   const statusData = solicitacoes.reduce((acc, sol) => {
-    const status = getSolicitacaoStatusLabel(sol.solic_status);
+    const key = getSolicitacaoDisplayStatusKey(sol.solic_status, sol.solic_data_atividade, today);
+    const status = getSolicitacaoStatusLabel(key);
     const existing = acc.find(item => item.name === status);
     if (existing) {
       existing.value += 1;
@@ -328,43 +336,18 @@ function RequestsColumnChart({ title, data, formatTick, minColumnWidth = 54 }: R
   );
 }
 
-export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'data-criacao' }: DashboardChartsProps) {
-  // Type for timeline data with timestamp
-  interface TimelineItem {
-    date: string;
-    count: number;
-    timestamp?: number;
+export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'data-criacao', filtered = false }: DashboardChartsProps) {
+  const dateField = getDateFieldFromSortBy(sortBy);
+  const countsByDate = new Map<string, number>();
+  for (const sol of solicitacoes) {
+    const date = sol[dateField]?.slice(0, 10) || '';
+    countsByDate.set(date, (countsByDate.get(date) ?? 0) + 1);
   }
-  // Get the date field based on sortBy
-  const getDateField = (sortByValue: string): keyof Solicitacao => {
-    switch (sortByValue) {
-      case 'data-atividade':
-        return 'solic_data_atividade';
-      case 'data-conclusao':
-        return 'solic_data_conclusao';
-      default:
-        return 'solic_data_criacao';
-    }
-  };
-
-  const dateField = getDateField(sortBy);
-  const dateFieldLabel = sortBy === 'data-atividade' ? 'Atividade' : sortBy === 'data-conclusao' ? 'Conclusão' : 'Criação';
-
-  // Calculate timeline (requests by date) - based on sortBy
-  const timelineData = solicitacoes.reduce((acc, sol) => {
-    const dateValue = sol[dateField];
-    const date = dateValue ? new Date(dateValue as string).toLocaleDateString('pt-BR') : 'Desconhecido';
-    const existing = acc.find(item => item.date === date);
-    if (existing) {
-      existing.count += 1;
-    } else {
-      acc.push({ date, count: 1, timestamp: dateValue ? new Date(dateValue as string).getTime() : 0 });
-    }
-    return acc;
-  }, [] as TimelineItem[])
-    .sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0)) // Sort by timestamp (oldest first)
-    .slice(-7) // Last 7 days
-    .map(({ date, count }) => ({ label: date, count }));
+  const dates = [...countsByDate.keys()].sort();
+  const timelineData = (filtered ? dates : dates.slice(-7)).map(date => ({
+    label: date ? date.split('-').reverse().join('/') : 'Sem data',
+    count: countsByDate.get(date)!,
+  }));
 
   // Calculate completion rate
   const completedCount = solicitacoes.filter(sol => getSolicitacaoStatusKey(sol.solic_status) === 'concluído').length;
@@ -403,7 +386,7 @@ export function DashboardCharts({ solicitacoes, isLoading = false, sortBy = 'dat
 
       <RequestsColumnChart
         key={dateField}
-        title={`Solicitações por Data de ${dateFieldLabel} (Últimos 7 dias)`}
+        title={`Solicitações por ${getDateFieldDisplayName(dateField)}${filtered ? '' : ' (Últimas 7 datas)'}`}
         data={timelineData}
         formatTick={label => label.split('/').slice(0, 2).join('/')}
         minColumnWidth={42}

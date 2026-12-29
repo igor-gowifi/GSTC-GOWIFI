@@ -60,7 +60,55 @@ function authUser(id: string, name: string) {
   };
 }
 
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  query.mockResolvedValue([]);
+});
+
+describe("Limite individual de OS atrasadas", () => {
+  const late = { solic_status: "Pendente", solic_data_atividade: "2020-01-01" };
+  const orders = [
+    { id: 1, ...late },
+    { id: 2, ...late, solic_status: "Agendado" },
+    { id: 3, ...late, solic_status: "Atrasado" },
+    { id: 4, ...late, solic_status: "Concluído" },
+    { id: 5, ...late, solic_data_atividade: null },
+    { id: 6, ...late, solic_data_atividade: "2099-01-01" },
+  ];
+  const input = { nomeAtividade: "OS teste", contatoLocal: "João" };
+
+  it("consulta apenas as atrasadas do responsável autenticado", async () => {
+    query.mockResolvedValue(orders);
+    const caller = solicitacoesRouter.createCaller(createContext());
+    expect((await caller.myOverdue()).map(row => row.id)).toEqual([1, 2, 3]);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("solic_ativo AND solic_atribuido_a = ?"), creatorId);
+    await expect(solicitacoesRouter.createCaller(createContext(null)).myOverdue())
+      .rejects.toMatchObject({ code: "UNAUTHORIZED" });
+  });
+
+  it.each([3, 4])("bloqueia a gravação com %i atrasadas, inclusive para administrador", async count => {
+    query.mockResolvedValueOnce([]).mockResolvedValueOnce(Array.from({ length: count }, (_, id) => ({ id, ...late })));
+    const caller = solicitacoesRouter.createCaller(createContext({ ...creator, role: "adminmaster" }));
+    await expect(caller.create(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    expect(query).toHaveBeenNthCalledWith(1, expect.stringContaining("pg_advisory_xact_lock"), creatorId);
+    expect(query).toHaveBeenNthCalledWith(2, expect.stringContaining("solic_atribuido_a = ?"), creatorId);
+    expect(insertUsers).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+    expect(logAuditEvent).not.toHaveBeenCalled();
+  });
+
+  it("libera a criação após resolver uma OS e mantém os limites independentes", async () => {
+    let current = orders;
+    query.mockImplementation((statement, id) => statement.includes("solic_atribuido_a") && id === creatorId ? current : []);
+    write.mockImplementation(row => [{ id: 489, ...row }]);
+    const caller = solicitacoesRouter.createCaller(createContext());
+    await expect(caller.create(input)).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+    const other = solicitacoesRouter.createCaller(createContext({ ...creator, openId: assigneeId }));
+    await expect(other.create(input)).resolves.toMatchObject({ assigneeId });
+    current = orders.map(row => row.id === 1 ? { ...row, solic_status: "Concluído" } : row);
+    await expect(caller.create(input)).resolves.toMatchObject({ assigneeId: creatorId });
+  });
+});
 
 describe("Pessoa responsável pela OS", () => {
   it("lista usuários ativos do serviço de autenticação", async () => {
@@ -94,17 +142,25 @@ describe("Pessoa responsável pela OS", () => {
     expect(logAuditEvent).toHaveBeenCalledWith(expect.objectContaining({ idDocumento: "489" }));
   });
 
+  it.each([undefined, null, "", "   "])("rejeita a criação sem contato local (%j)", async contatoLocal => {
+    const caller = solicitacoesRouter.createCaller(createContext());
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: contatoLocal as string }))
+      .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it.each([{}, { assigneeId: null }, { assigneeId }])("atribui a nova OS ao autor com os dados de criação %j", async legacyInput => {
     write.mockImplementation(row => [{ id: 489, ...row }]);
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", ...legacyInput })).resolves.toMatchObject({
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: " João ", ...legacyInput })).resolves.toMatchObject({
       creatorName: "Beatriz",
       assigneeId: creatorId,
       assigneeName: "Beatriz",
     });
     expect(insertUsers).toHaveBeenCalledWith([[creatorId]]);
     expect(write).toHaveBeenCalledWith(expect.objectContaining({
+      solic_contato_local: "João",
       solic_criado_por: creator.email,
       solic_criado_por_nome: "Beatriz",
       solic_atribuido_a: creatorId,
@@ -125,7 +181,7 @@ describe("Pessoa responsável pela OS", () => {
     write.mockRejectedValue(missingAssignmentColumn);
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste" }))
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: " João " }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(write).toHaveBeenCalledTimes(1);
     expect(logAuditEvent).not.toHaveBeenCalled();
@@ -214,7 +270,7 @@ describe("Pessoa responsável pelo agendamento", () => {
     write.mockImplementation(row => [{ id: 489, ...row }]);
 
     const caller = solicitacoesRouter.createCaller(createContext());
-    await expect(caller.create({ nomeAtividade: "OS teste", schedulerId: null }))
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: " João ", schedulerId: null }))
       .resolves.toMatchObject({ assigneeId: creatorId, schedulerId: null });
     expect(write.mock.calls[0][0]).not.toHaveProperty("solic_agendamento_responsavel_id");
   });
@@ -224,7 +280,7 @@ describe("Pessoa responsável pelo agendamento", () => {
     write.mockImplementation(row => [{ id: 489, ...row }]);
 
     const caller = solicitacoesRouter.createCaller(editorContext);
-    await caller.create({ nomeAtividade: "OS teste", schedulerId: assigneeId });
+    await caller.create({ nomeAtividade: "OS teste", contatoLocal: " João ", schedulerId: assigneeId });
     expect(insertUsers).toHaveBeenCalledWith([[creatorId], [assigneeId]]);
   });
 
@@ -233,7 +289,7 @@ describe("Pessoa responsável pelo agendamento", () => {
     write.mockRejectedValue(missingSchedulingColumn);
 
     const caller = solicitacoesRouter.createCaller(editorContext);
-    await expect(caller.create({ nomeAtividade: "OS teste", schedulerId: assigneeId }))
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: " João ", schedulerId: assigneeId }))
       .rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
     expect(write).toHaveBeenCalledTimes(1);
   });
@@ -259,7 +315,7 @@ describe("Pessoa responsável pelo agendamento", () => {
       .rejects.toMatchObject({ code: "FORBIDDEN" });
     await expect(caller.assignScheduler({ id: "489", schedulerId: null }))
       .rejects.toMatchObject({ code: "FORBIDDEN" });
-    await expect(caller.create({ nomeAtividade: "OS teste", schedulerId: assigneeId }))
+    await expect(caller.create({ nomeAtividade: "OS teste", contatoLocal: " João ", schedulerId: assigneeId }))
       .rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(write).not.toHaveBeenCalled();
     expect(authRequest).not.toHaveBeenCalled();

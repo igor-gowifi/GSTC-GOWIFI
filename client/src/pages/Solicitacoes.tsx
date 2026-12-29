@@ -372,7 +372,7 @@ export default function Solicitacoes() {
                           {atrasado ? (
                             <span className="px-3 py-1 rounded-full text-xs font-semibold bg-red-600 text-white shadow-sm">
                               {getSolicitacaoStatusKey(sol.solic_status) === solicitacaoOverdueStatus
-                                ? 'Atrasado' : 'Agendado (Atrasado)'}
+                                ? 'Atrasado' : `${getSolicitacaoStatusLabel(sol.solic_status)} (Atrasado)`}
                             </span>
                           ) : (
                             <span className={`px-3 py-1 rounded-full text-xs font-semibold ${getStatusColor(sol.solic_status)}`}>

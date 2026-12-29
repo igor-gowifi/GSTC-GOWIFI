@@ -1,5 +1,5 @@
 import { callData } from '../dataClient';
-import { getSolicitacaoCalendarDate } from '../../shared/solicitacaoFilters';
+import { getSolicitacaoCalendarDate, overdueCreationLimit } from '../../shared/solicitacaoFilters';
 import { router, protectedProcedure, publicProcedure } from '../_core/trpc';
 import type { Request } from 'express';
 import { TRPCError } from '@trpc/server';
@@ -139,6 +139,7 @@ async function listAssignmentUsers(req: Request, scheduling = false) {
 }
 
 export const solicitacoesRouter = router({
+  myOverdue: protectedProcedure.query(({ ctx }) => callData('overdueOrders', [ctx.user.openId])),
   assignmentAvailable: protectedProcedure.query(() => areAssignmentColumnsAvailable(responsibilityColumns)),
   schedulingAssignmentAvailable: protectedProcedure.query(() => areAssignmentColumnsAvailable(schedulingColumns)),
   assignees: protectedProcedure.query(({ ctx }) => listAssignmentUsers(ctx.req)),
@@ -202,7 +203,7 @@ export const solicitacoesRouter = router({
         servico: z.string().optional(),
         operadora: z.string().optional(),
         freshdeskTicket: z.string().optional(),
-        contatoLocal: z.string().nullable().optional(),
+        contatoLocal: z.string().trim().min(1, 'Informe o Contato Local.'),
         cep: z.string().optional(),
         rua: z.string().optional(),
         numero: z.string().optional(),
@@ -288,7 +289,7 @@ export const solicitacoesRouter = router({
           solic_servico: input.servico ?? null,
           solic_operadora: input.operadora ?? null,
           solic_freshdesk: input.freshdeskTicket ?? null,
-          solic_contato_local: input.contatoLocal || null,
+          solic_contato_local: input.contatoLocal,
           solic_cep: input.cep ?? null,
           solic_rua: input.rua ?? null,
           solic_numero: input.numero ?? null,
@@ -405,6 +406,12 @@ export const solicitacoesRouter = router({
 
         return withResponsibility(novaSolicitacao);
       } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'OVERDUE_LIMIT') {
+          throw new TRPCError({
+            code: 'PRECONDITION_FAILED',
+            message: `Você tem ${overdueCreationLimit} ou mais OS atrasadas. Reduza para no máximo ${overdueCreationLimit - 1} antes de criar outra.`,
+          });
+        }
         if (isMissingColumn(error, [...responsibilityColumns, ...schedulingColumns])) {
           throw new TRPCError({ code: 'PRECONDITION_FAILED', message: assignmentUnavailableMessage });
         }

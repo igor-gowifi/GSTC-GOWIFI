@@ -8,7 +8,7 @@ import { isDateInDay, isDateInMonth, isDateInYear } from './filterHelper';
 import { getWeekRange, isDateInWeekRange } from './weekHelper';
 import { getDateFieldFromSortBy } from './filterHelper';
 import {
-  getSolicitacaoCalendarDate, getSolicitacaoStatusKey, isSolicitacaoAtrasada, solicitacaoOverdueStatus,
+  getSolicitacaoCalendarDate, getSolicitacaoDisplayStatusKey, getSolicitacaoStatusKey,
 } from '../shared/solicitacaoFilters';
 
 export interface FilterInput {
@@ -133,11 +133,8 @@ function applySearchFilter(data: Solicitacao[], searchTerm: string): Solicitacao
  */
 function applyStatusFilter(data: Solicitacao[], status: string): Solicitacao[] {
   const key = getSolicitacaoStatusKey(status);
-  if (key === solicitacaoOverdueStatus) {
-    const today = getSolicitacaoCalendarDate();
-    return data.filter(sol => isSolicitacaoAtrasada(sol.solic_status, sol.solic_data_atividade, today));
-  }
-  return data.filter(sol => getSolicitacaoStatusKey(sol.solic_status) === key);
+  const today = getSolicitacaoCalendarDate();
+  return data.filter(sol => getSolicitacaoDisplayStatusKey(sol.solic_status, sol.solic_data_atividade, today) === key);
 }
 
 /**
@@ -156,51 +153,19 @@ function applyProjetoFilter(data: Solicitacao[], projeto: string): Solicitacao[]
  */
 function applyDateFilters(data: Solicitacao[], input: FilterInput): Solicitacao[] {
   const dateField = getDateFieldFromSortBy(input.sortBy || undefined);
+  const month = input.mes ? Number(input.mes) : undefined;
+  const year = input.ano ? Number(input.ano) : Number(getSolicitacaoCalendarDate().slice(0, 4));
+  const weekRange = input.semana ? getWeekRange(input.semana, month, year) : undefined;
 
   return data.filter(sol => {
-    const dateValue = sol[dateField as keyof typeof sol];
+    const dateValue = sol[dateField];
     if (!dateValue) return false;
 
-    const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(dateValue) ? `${dateValue}T00:00:00` : dateValue);
-
-    // If day filter is set, check it
-    if (input.dia) {
-      if (!isDateInDay(date, input.dia as 'hoje' | 'ontem' | 'amanha')) {
-        return false;
-      }
-    }
-
-    // If week filter is set, check it
-    if (input.semana) {
-      const weekType = input.semana as 'esta-semana' | 'semana-passada' | 'semana-que-vem' | '1a-semana' | '2a-semana' | '3a-semana' | '4a-semana';
-      const month = input.mes && input.mes !== '' ? parseInt(input.mes) : undefined;
-      const year = input.ano && input.ano !== '' ? parseInt(input.ano) : undefined;
-      const weekRange = getWeekRange(weekType, month, year);
-      
-      if (!isDateInWeekRange(date, weekRange)) {
-        return false;
-      }
-    }
-
-    // If month filter is set, check it
-    if (input.mes) {
-      const month = parseInt(input.mes);
-      const year = input.ano ? parseInt(input.ano) : new Date().getFullYear();
-      
-      if (!isDateInMonth(date, month, year)) {
-        return false;
-      }
-    }
-
-    // If year filter is set (and no month), check it
-    if (input.ano && !input.mes) {
-      const year = parseInt(input.ano);
-      
-      if (!isDateInYear(date, year)) {
-        return false;
-      }
-    }
-
+    const date = new Date(`${dateValue.slice(0, 10)}T00:00:00`);
+    if (input.dia && !isDateInDay(date, input.dia)) return false;
+    if (weekRange && !isDateInWeekRange(date, weekRange)) return false;
+    if (month && !isDateInMonth(date, month, year)) return false;
+    if (input.ano && !isDateInYear(date, year)) return false;
     return true;
   });
 }

@@ -15,6 +15,8 @@ import { TechnicianSearchModal } from '@/components/TechnicianSearchModal';
 import { SolicitacaoAssigneeSelect, useAssignmentAvailability } from '@/components/SolicitacaoAssigneeSelect';
 import { useSolicitacaoOptions } from '@/hooks/useSolicitacaoOptions';
 import { TRPCClientError } from '@trpc/client';
+import { OverdueList } from '@/components/OverdueNotice';
+import { overdueCreationLimit } from '@shared/solicitacaoFilters';
 
 
 export default function NovaSolicitacao() {
@@ -62,6 +64,8 @@ export default function NovaSolicitacao() {
   // Queries e Mutations
   const createMutation = trpc.solicitacoes.create.useMutation();
   const utils = trpc.useUtils();
+  const overdue = trpc.solicitacoes.myOverdue.useQuery();
+  const blocked = (overdue.data?.length ?? 0) >= overdueCreationLimit;
 
   // Busca técnicos com base nas coordenadas calculadas (executa apenas quando coordsBusca existir)
   const { data: tecnicosData, isLoading: isLoadingTecnicos } = trpc.tecnicos.buscarProximos?.useQuery(
@@ -106,6 +110,7 @@ export default function NovaSolicitacao() {
       { campo: 'servico', label: 'Serviço' },
       { campo: 'operadora', label: 'Operadora' },
       { campo: 'freshdesk', label: 'Freshdesk Ticket' },
+      { campo: 'contatoLocal', label: 'Contato Local' },
       { campo: 'cep', label: 'CEP' },
       { campo: 'rua', label: 'Rua' },
       { campo: 'numero', label: 'Número' },
@@ -115,7 +120,7 @@ export default function NovaSolicitacao() {
     ];
 
     for (const { campo, label } of camposObrigatorios) {
-      if (!formData[campo as keyof typeof formData]) {
+      if (!formData[campo as keyof typeof formData].trim()) {
         erros.push(label);
       }
     }
@@ -169,7 +174,7 @@ export default function NovaSolicitacao() {
       return;
     }
 
-    if (!validarFormulario()) return;
+    if (!overdue.isSuccess || blocked || salvando || !validarFormulario()) return;
 
     setSalvando(true);
     try {
@@ -179,7 +184,7 @@ export default function NovaSolicitacao() {
         servico: formData.servico,
         operadora: formData.operadora,
         freshdeskTicket: formData.freshdesk,
-        contatoLocal: formData.contatoLocal || null,
+        contatoLocal: formData.contatoLocal.trim(),
         dataAtividade: formData.data || null,
         horaAtividade: formData.hora || null,
         cep: formData.cep,
@@ -220,6 +225,9 @@ export default function NovaSolicitacao() {
       setErrosValidacao([]);
     } catch (error) {
       console.error('Erro ao salvar solicitação:', error);
+      if (error instanceof TRPCClientError && error.data?.code === 'PRECONDITION_FAILED') {
+        void utils.solicitacoes.myOverdue.invalidate();
+      }
       toast.error(error instanceof TRPCClientError && error.data?.code === 'PRECONDITION_FAILED'
         ? error.message : 'Erro ao salvar solicitação');
     } finally {
@@ -234,6 +242,22 @@ export default function NovaSolicitacao() {
           <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Nova Solicitação Técnica</h1>
           <p className="text-muted-foreground mt-2">Crie uma nova solicitação de atendimento</p>
         </div>
+
+        {blocked && overdue.data && (
+          <div role="alert" className="space-y-3 rounded-lg border border-red-400/50 bg-red-500/10 p-4">
+            <h2 className="font-semibold text-red-700 dark:text-red-300">
+              Criação bloqueada por {overdue.data.length} OS atrasadas
+            </h2>
+            <p className="text-sm">Atualize o status ou a data da atividade até restarem no máximo {overdueCreationLimit - 1} OS atrasadas.</p>
+            <OverdueList orders={overdue.data} />
+          </div>
+        )}
+        {overdue.isError && (
+          <div role="alert" className="flex flex-wrap items-center gap-3 text-sm">
+            Não foi possível verificar suas OS atrasadas.
+            <Button variant="outline" onClick={() => overdue.refetch()}>Tentar novamente</Button>
+          </div>
+        )}
 
         {/* Mostrar erros de validação */}
         {errosValidacao.length > 0 && (
@@ -343,9 +367,13 @@ export default function NovaSolicitacao() {
 
               {/* 6. Contato Local */}
               <div>
-                <label className="block text-sm font-medium mb-1">Contato Local</label>
+                <label htmlFor="contatoLocal" className="block text-sm font-medium mb-1">Contato Local *</label>
                 <Input
                   type="text"
+                  id="contatoLocal"
+                  required
+                  aria-invalid={errosValidacao.includes('Contato Local')}
+                  className={errosValidacao.includes('Contato Local') ? 'border-red-500' : ''}
                   placeholder="Ex: João Silva"
                   value={formData.contatoLocal}
                   onChange={(e) => setFormData({ ...formData, contatoLocal: e.target.value })}
@@ -507,12 +535,12 @@ export default function NovaSolicitacao() {
             <Button
               type="button"
               onClick={handleSalvar}
-              disabled={salvando}
+              disabled={salvando || !overdue.isSuccess || blocked}
               className="w-full bg-green-600 hover:bg-green-700"
               size="lg"
             >
               <Save className="w-4 h-4 mr-2" />
-              {salvando ? 'Salvando...' : 'Salvar Solicitação'}
+              {salvando ? 'Salvando...' : blocked ? 'Criação bloqueada' : 'Salvar Solicitação'}
             </Button>
           </form>
         </Card>

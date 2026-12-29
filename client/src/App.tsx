@@ -19,6 +19,7 @@ import Usuarios from '@/pages/Usuarios';
 import HistoricoEquipamentos from '@/pages/EquipamentosPendentes';
 import Perfil from '@/pages/Perfil';
 import Navigation from '@/components/Navigation';
+import { OverdueNotice } from '@/components/OverdueNotice';
 import { canAccessPage } from '@/utils/rolePermissions';
 import { ConfiguracaoAP } from '@/pages/unifi/ConfiguracaoAP';
 
@@ -157,6 +158,7 @@ export default function App() {
   // Main app layout
   return (
     <DataProvider>
+      <OverdueNotice key={user.uid} />
       <div className="flex h-screen bg-background">
         <Navigation 
           activeSection={activeSection}

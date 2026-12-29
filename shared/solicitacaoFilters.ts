@@ -34,6 +34,7 @@ export const solicitacaoStatusDefaults = [
 ] as const;
 
 export const solicitacaoOverdueStatus = 'atrasado';
+export const overdueCreationLimit = 3;
 
 const legacyStatusKeys = new Map([
   ['pendentes', 'pendente'],
@@ -73,8 +74,19 @@ export function isSolicitacaoAtrasada(
 ): boolean {
   const key = getSolicitacaoStatusKey(status);
   if (key === solicitacaoOverdueStatus) return true;
-  if (key !== 'agendado' || !dataAtividade || !/^\d{4}-\d{2}-\d{2}(?:$|[T ])/.test(dataAtividade)) return false;
+  if (key !== 'agendado' && key !== 'pendente') return false;
+  if (!dataAtividade || !/^\d{4}-\d{2}-\d{2}(?:$|[T ])/.test(dataAtividade)) return false;
   return dataAtividade.slice(0, 10) < today;
+}
+
+export function getSolicitacaoDisplayStatusKey(
+  status?: string | null,
+  dataAtividade?: string | null,
+  today = getSolicitacaoCalendarDate(),
+): string {
+  return isSolicitacaoAtrasada(status, dataAtividade, today)
+    ? solicitacaoOverdueStatus
+    : getSolicitacaoStatusKey(status);
 }
 
 export const solicitacaoSearchOptions = {

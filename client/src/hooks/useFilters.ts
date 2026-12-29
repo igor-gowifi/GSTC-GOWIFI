@@ -8,7 +8,7 @@ export interface FilterState {
   cidade: string; // <-- Adicionado
   uf: string;     // <-- Adicionado
   dia: 'hoje' | 'ontem' | 'amanha' | '';
-  semana: 'esta-semana' | 'semana-passada' | '';
+  semana: 'esta-semana' | 'semana-passada' | 'semana-que-vem' | '1a-semana' | '2a-semana' | '3a-semana' | '4a-semana' | '';
   mes: string;
   ano: string;
   empresaParceira: string;

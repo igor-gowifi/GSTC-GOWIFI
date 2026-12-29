@@ -23,14 +23,14 @@ Sistema completo de gerenciamento de solicitações técnicas com dashboard inte
 
 ## 🎯 Visão Geral
 
-GoWiFi é uma plataforma web full-stack para gerenciar solicitações técnicas de forma eficiente. Construída com **React 19**, **Node.js/Express**, **tRPC**, **Tailwind CSS** e **Supabase**, oferece uma experiência moderna e responsiva.
+GoWiFi é uma plataforma web full-stack para gerenciar solicitações técnicas de forma eficiente. Construída com **React 19**, **Node.js/Express**, **tRPC**, **Tailwind CSS** e **PostgreSQL**, oferece uma experiência moderna e responsiva.
 
 **Stack Tecnológico:**
 - **Frontend**: React 19 + Tailwind CSS 4 + Recharts
 - **Backend**: Express.js + tRPC + Node.js
-- **Banco de Dados**: Supabase (MySQL/PostgreSQL)
-- **Autenticação**: Supabase Auth (Email + Senha)
-- **Storage**: AWS S3 / Supabase Storage
+- **Banco de Dados**: PostgreSQL via `gowifi-data-dev`
+- **Autenticação**: E-mail e senha via `gowifi-auth-dev`, com contas e sessões no PostgreSQL
+- **Storage**: AWS S3
 - **Busca & Geolocalização**: Fuse.js (fuzzy search) + Haversine Distance (Atribuição geográfica)
 
 ---
@@ -68,7 +68,7 @@ GoWiFi é uma plataforma web full-stack para gerenciar solicitações técnicas 
 - **Ordenação cronológica**: Datas antigas à esquerda, recentes à direita
 
 ### 👥 Gestão de Usuários e Auditoria
-- **Autenticação segura** nativa via Supabase Auth
+- **Autenticação por e-mail e senha** com encerramento da sessão após uma hora de inatividade
 - **Perfis de acesso**: Admin, Usuário
 - **Histórico de ações** (audit logs de criação, atualização e exclusão)
 

@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import { useLocation } from 'wouter';
 import { Badge } from '@/components/ui/badge';
 import { Loader2 } from 'lucide-react';
 import { trpc } from '@/lib/trpc';
@@ -13,8 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
   
 export default function Dashboard() {
-  const [, setLocation] = useLocation();
-  const { filters, updateFilter, clearFilters, getActiveFilterCount, getActiveFilters } = useFilters();
+  const { filters, updateFilters, clearFilters, getActiveFilterCount, getActiveFilters } = useFilters();
   const [sortBy, setSortBy] = useState<'data-criacao' | 'data-atividade'>('data-criacao');
 
   // Fetch filtered solicitacoes
@@ -24,8 +22,10 @@ export default function Dashboard() {
       status: filters.status || '',
       projeto: filters.projeto || '',
       servico: filters.servico || '',
-      dia: filters.dia as any,
-      semana: filters.semana as any,
+      uf: filters.uf,
+      cidade: filters.cidade,
+      dia: filters.dia,
+      semana: filters.semana,
       mes: filters.mes || '',
       ano: filters.ano || '',
       empresaParceira: filters.empresaParceira || '',
@@ -38,14 +38,6 @@ export default function Dashboard() {
       sortBy: sortBy,
     }
   );
-
-  // Get all solicitacoes for extracting unique values
-  const { data: allSolicitacoes = [] } = trpc.solicitacoes.list.useQuery();
-
-  // Extract unique projects and statuses
-  const projetos = Array.from(new Set(allSolicitacoes.map((s: any) => s.solic_projeto).filter(Boolean)));
-  const statuses = Array.from(new Set(allSolicitacoes.map((s: any) => s.solic_status).filter(Boolean)));
-  const empresas = Array.from(new Set(allSolicitacoes.map((s: any) => s.solic_empresa_parceira).filter(Boolean)));
 
   const activeFilterCount = getActiveFilterCount();
   const activeFilters = getActiveFilters();
@@ -102,12 +94,9 @@ export default function Dashboard() {
         <div className="lg:hidden mb-6">
           <UnifiedFilterPanel
             filters={filters}
+            onClearFilters={clearFilters}
             currentSortBy={sortBy}
-            onFilterChange={(newFilters) => {
-              Object.entries(newFilters).forEach(([key, value]) => {
-                updateFilter(key as any, value as string);
-              });
-            }}
+            onFilterChange={updateFilters}
             onExport={handleExport}
           />
         </div>
@@ -138,7 +127,7 @@ export default function Dashboard() {
             {!isLoading && (
               <>
                 {/* Charts */}
-                <DashboardCharts solicitacoes={filteredSolicitacoes} isLoading={isLoading} sortBy={sortBy} />
+                <DashboardCharts solicitacoes={filteredSolicitacoes} sortBy={sortBy} filtered={activeFilterCount > 0} />
               </>
             )}
           </div>
@@ -147,12 +136,9 @@ export default function Dashboard() {
           <div className="hidden lg:block w-80 sticky top-6 h-fit">
             <UnifiedFilterPanel
               filters={filters}
+              onClearFilters={clearFilters}
               currentSortBy={sortBy}
-              onFilterChange={(newFilters) => {
-                Object.entries(newFilters).forEach(([key, value]) => {
-                  updateFilter(key as any, value as string);
-                });
-              }}
+              onFilterChange={updateFilters}
               onExport={handleExport}
             />
           </div>

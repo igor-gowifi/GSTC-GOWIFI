@@ -56,8 +56,6 @@ nano .env
 **Variáveis obrigatórias:**
 ```bash
 DATABASE_URL=mysql://user:password@host:3306/database
-SUPABASE_URL=https://seu-projeto.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=sua-chave-secreta
 JWT_SECRET=sua-chave-jwt-32-caracteres
 VITE_APP_ID=seu-app-id
 ```
@@ -428,7 +426,6 @@ docker-compose start
 | `PORT` | Porta da app | 3000 |
 | `DATABASE_URL` | Conexão BD | mysql://user:pass@host/db |
 | `JWT_SECRET` | Chave JWT | (32+ caracteres) |
-| `SUPABASE_URL` | URL Supabase | https://xxx.supabase.co |
 
 ---
 
